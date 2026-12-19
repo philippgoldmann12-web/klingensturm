@@ -152,10 +152,12 @@ export function torus(R: number, r: number, rs = 6, ts = 20, arc = TAU): THREE.B
 }
 
 /** Rotationskörper aus [radius, y]-Punkten (von unten nach oben). */
-export function lathe(pts: [number, number][], seg = 18): THREE.BufferGeometry {
+export function lathe(pts: [number, number][], seg = 18, phiStart = 0, phiLength = TAU): THREE.BufferGeometry {
   return new THREE.LatheGeometry(
     pts.map(([r, y]) => new THREE.Vector2(Math.max(0, r), y)),
     seg,
+    phiStart,
+    phiLength,
   );
 }
 
@@ -268,18 +270,22 @@ export function folds(g: THREE.BufferGeometry, count: number, amp: number, y0: n
  * `aSurf` und fügt ein farbiges Randlicht (Fresnel) hinzu, damit sich Figuren
  * vom dunklen Hintergrund abheben.
  */
-export function makeCharMaterial(rim: number, rimStrength = 0.55, side: THREE.Side = THREE.FrontSide): THREE.MeshStandardMaterial {
+export function makeCharMaterial(rim: number, rimStrength = 0.55, side: THREE.Side = THREE.FrontSide, fill = 0.3): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 1, side });
   const rimU = { value: new THREE.Color(rim).multiplyScalar(rimStrength) };
   mat.userData.rim = rimU;
-  mat.customProgramCacheKey = () => 'charmat-v1';
+  // Aufhelllicht von der Kameraseite: die Sonne steht vor der Kamera, ohne
+  // das wären Figuren nur dunkle Silhouetten
+  const fillU = { value: fill };
+  mat.customProgramCacheKey = () => 'charmat-v2';
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uRim = rimU;
+    sh.uniforms.uFill = fillU;
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec3 aSurf;\nvarying vec3 vSurf;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSurf = aSurf;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vSurf;\nuniform vec3 uRim;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vSurf;\nuniform vec3 uRim;\nuniform float uFill;')
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = vSurf.x;')
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = vSurf.y;')
       .replace(
@@ -288,7 +294,9 @@ export function makeCharMaterial(rim: number, rimStrength = 0.55, side: THREE.Si
         totalEmissiveRadiance += diffuseColor.rgb * vSurf.z;
         {
           float rimF = 1.0 - clamp(abs(dot(normal, normalize(vViewPosition))), 0.0, 1.0);
-          totalEmissiveRadiance += uRim * pow(rimF, 3.5);
+          totalEmissiveRadiance += uRim * pow(rimF, 3.0);
+          float key = max(0.0, dot(normal, normalize(vec3(-0.45, 0.7, 0.55))));
+          totalEmissiveRadiance += diffuseColor.rgb * uFill * (0.25 + key);
         }`,
       );
   };

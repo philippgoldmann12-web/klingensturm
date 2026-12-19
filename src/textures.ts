@@ -166,7 +166,7 @@ export function makeStoneTextures(): { map: THREE.DataTexture; normal: THREE.Dat
       const h = bevel * (0.85 + fine * 0.3) + (1 - bevel) * fine * 0.15;
       const idx = py * size + px;
       hgt[idx] = h;
-      const shade = (0.62 + 0.38 * bevel) * p.shade * (0.82 + fine * 0.36);
+      const shade = (0.72 + 0.28 * bevel) * (0.3 + p.shade * 0.7) * (0.88 + fine * 0.24);
       const moss = bevel < 0.5 ? (1 - bevel * 2) * tileFbm(u * 8, v * 8, 8, 3, 13) : 0;
       let r = 150 * shade + p.tint * 14;
       let g = 142 * shade + p.tint * 8;
@@ -186,7 +186,7 @@ export function makeStoneTextures(): { map: THREE.DataTexture; normal: THREE.Dat
     }
   }
   const nrm = new Uint8Array(size * size * 4);
-  const strength = 6;
+  const strength = 4.2;
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       const l = hgt[y * size + ((x - 1 + size) % size)];

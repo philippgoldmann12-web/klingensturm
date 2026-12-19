@@ -77,6 +77,8 @@ export interface RangedSpec {
   chargedMult: number;
   chargedCount?: number;
   chargedPierce?: number;
+  /** voll gespannt: durchschlägt nur, wenn der nächste Gegner direkt dahinter steht */
+  chargedGraze?: number;
   chargedExplode?: number;
   chargedBounce?: number;
   chargedChain?: number;
@@ -458,12 +460,12 @@ export const WEAPONS: WeaponDef[] = [
     id: 'bow',
     name: 'Jägerbogen',
     icon: '🏹',
-    desc: 'Präziser Bogen – aufgeladene Pfeile durchschlagen Gegner.',
-    special: 'Halten: stärkerer, durchschlagender Pfeil',
+    desc: 'Präziser Bogen – voll gespannt durchschlägt er dicht stehende Gegner.',
+    special: 'Halten: stärkerer Pfeil, trifft auch den direkt dahinter',
     cat: 'ranged',
     rarity: 'common',
     color: 0x8ff2e0,
-    ranged: { proj: 'arrow', pose: 'bow', dmg: 32, speed: 62, count: 1, spread: 0.05, pierce: 0, charge: 0.82, chargedMult: 1.8, chargedPierce: 1 },
+    ranged: { proj: 'arrow', pose: 'bow', dmg: 32, speed: 62, count: 1, spread: 0.05, pierce: 0, charge: 0.82, chargedMult: 1.8, chargedGraze: 1 },
     build: buildBow,
   },
 

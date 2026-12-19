@@ -10,7 +10,9 @@ export const MAP_RADIUS = 190;
 export const PLAY_RADIUS = 168;
 export const ARENA_RADIUS = 15.5;
 
-const TERRAIN_SIZE = 460;
+export const TERRAIN_SIZE = 460;
+/** Unterteilungen des Gelände-Meshes je Seite */
+export const TERRAIN_SEG = 256;
 
 // Farbstimmung (Abenddämmerung)
 const SUN_DIR = new THREE.Vector3(0.55, 0.3, -0.78).normalize();
@@ -33,12 +35,46 @@ interface Collider {
   x: number;
   z: number;
   r: number;
+  /** Senkrechte Ausdehnung, in der das Hindernis Geschosse abfaengt. */
+  y0: number;
+  y1: number;
+  /** Nur Luftraum (Baumkrone): blockt Geschosse, aber nicht die Bewegung am Boden. */
+  air?: boolean;
+}
+
+export interface ShotBlock {
+  t: number;
+  x: number;
+  y: number;
+  z: number;
+  nx: number;
+  ny: number;
+  nz: number;
 }
 
 const CELL = 8;
 
 /** Gemeinsame Uniforms für Wind-Animationen. */
 const windUniforms = { uWindTime: { value: 0 } };
+
+/** Rauschkachel für weiches Ausblenden (Dither) direkt vor der Kamera. */
+let ditherTex: THREE.DataTexture | null = null;
+function ditherTexture(): THREE.DataTexture {
+  if (!ditherTex) {
+    const size = 64;
+    const data = new Uint8Array(size * size);
+    let s = 7331;
+    for (let i = 0; i < data.length; i++) {
+      s = (s * 16807) % 2147483647;
+      data[i] = Math.floor((s / 2147483647) * 256);
+    }
+    ditherTex = new THREE.DataTexture(data, size, size, THREE.RedFormat, THREE.UnsignedByteType);
+    ditherTex.wrapS = ditherTex.wrapT = THREE.RepeatWrapping;
+    ditherTex.magFilter = ditherTex.minFilter = THREE.NearestFilter;
+    ditherTex.needsUpdate = true;
+  }
+  return ditherTex;
+}
 
 /**
  * Fügt einem Standard-Material weltbasierte Detailtextur (triplanar) und
@@ -47,21 +83,37 @@ const windUniforms = { uWindTime: { value: 0 } };
 function addWorldDetail(
   mat: THREE.MeshStandardMaterial,
   detail: THREE.Texture,
-  opts: { scale: number; strength: number; moss?: number; mossColor?: number; sway?: number },
+  opts: {
+    scale: number;
+    strength: number;
+    moss?: number;
+    mossColor?: number;
+    sway?: number;
+    /** direkt vor der Kamera auflösen (Radius in m) */
+    camFade?: number;
+    /** ganze Instanz auflösen, sobald die Kamera in ihrer Hülle steckt (Faktor auf die Instanzgröße) */
+    instFade?: number;
+    /** Stamm: ganze Instanz auflösen, sobald die Kamera in der Krone steckt (Höhe über dem Fuß, Radiusfaktor) */
+    trunkFade?: { y: number; r: number };
+  },
 ): void {
   const moss = new THREE.Color(opts.mossColor ?? 0x3d5a22);
+  const fading = !!(opts.camFade || opts.instFade || opts.trunkFade);
+  const instFade = !!(opts.instFade || opts.trunkFade);
   // Shader-Cache sonst über den (identischen) Funktionstext geteilt -> Optionen in den Key
   const key = `wdetail-${JSON.stringify(opts)}`;
   mat.customProgramCacheKey = () => key;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.tWDetail = { value: detail };
     shader.uniforms.uWindTime = windUniforms.uWindTime;
+    if (fading) shader.uniforms.tDither = { value: ditherTexture() };
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
         /* glsl */ `#include <common>
         varying vec3 vDW;
         varying vec3 vDN;
+        ${instFade ? 'varying float vIFade;' : ''}
         uniform float uWindTime;`,
       )
       .replace(
@@ -73,6 +125,21 @@ function addWorldDetail(
           #ifdef USE_INSTANCING
             dwp = instanceMatrix * dwp;
             dn = mat3(instanceMatrix) * dn;
+            ${
+              opts.instFade
+                ? `// Hülle dieser Instanz: steckt die Kamera drin, löst sich die ganze Krone auf
+            float instR = length(instanceMatrix[0].xyz) * ${opts.instFade.toFixed(3)};
+            vec3 instC = (modelMatrix * vec4(instanceMatrix[3].xyz, 1.0)).xyz;
+            vIFade = smoothstep(1.0, 1.22, distance(cameraPosition, instC) / max(instR, 0.001));`
+                : opts.trunkFade
+                  ? `// Stamm: Kugel um die Krone – steckt die Kamera darin, löst sich der ganze Stamm auf
+            float instR = length(instanceMatrix[0].xyz) * ${opts.trunkFade.r.toFixed(3)};
+            vec3 instC = (modelMatrix * (instanceMatrix * vec4(0.0, ${opts.trunkFade.y.toFixed(3)}, 0.0, 1.0))).xyz;
+            vIFade = smoothstep(1.0, 1.25, distance(cameraPosition, instC) / max(instR, 0.001));`
+                  : ''
+            }
+          #else
+            ${instFade ? 'vIFade = 1.0;' : ''}
           #endif
           dwp = modelMatrix * dwp;
           vDW = dwp.xyz;
@@ -107,7 +174,34 @@ function addWorldDetail(
         /* glsl */ `#include <common>
         varying vec3 vDW;
         varying vec3 vDN;
-        uniform sampler2D tWDetail;`,
+        ${instFade ? 'varying float vIFade;' : ''}
+        uniform sampler2D tWDetail;
+        ${fading ? 'uniform sampler2D tDither;' : ''}`,
+      )
+      .replace(
+        '#include <clipping_planes_fragment>',
+        /* glsl */ `#include <clipping_planes_fragment>
+        ${
+          fading
+            ? `{
+          // Bäume und Büsche weich auflösen, sobald die Kamera in ihnen steckt
+          float keep = 1.0;
+          ${instFade ? 'keep *= vIFade;' : ''}
+          ${
+            opts.camFade
+              ? `{
+            float camD = distance(vDW, cameraPosition);
+            keep *= smoothstep(${(opts.camFade * 0.42).toFixed(3)}, ${opts.camFade.toFixed(3)}, camD);
+          }`
+              : ''
+          }
+          if (keep < 0.999) {
+            float dith = texture2D(tDither, gl_FragCoord.xy / 64.0).r;
+            if (dith > keep) discard;
+          }
+        }`
+            : ''
+        }`,
       )
       .replace(
         '#include <color_fragment>',
@@ -364,7 +458,7 @@ export class World {
   // ------------------------------------------------------------ Terrain
   private buildTerrain(): void {
     const size = TERRAIN_SIZE;
-    const seg = 256;
+    const seg = TERRAIN_SEG;
     const geo = new THREE.PlaneGeometry(size, size, seg, seg);
     geo.rotateX(-Math.PI / 2);
     const pos = geo.attributes.position as THREE.BufferAttribute;
@@ -555,7 +649,7 @@ export class World {
 
     // Kaputte Säulen (mit Kanneluren-Look durch 10-eckige Zylinder)
     const pillarMat = new THREE.MeshStandardMaterial({ color: 0x9a9284, roughness: 0.9, metalness: 0.02 });
-    addWorldDetail(pillarMat, detail, { scale: 0.35, strength: 0.7, moss: 0.75 });
+    addWorldDetail(pillarMat, detail, { scale: 0.35, strength: 0.7, moss: 0.75, camFade: 2.6 });
     const pillarGeo = new THREE.CylinderGeometry(0.55, 0.62, 1, 10, 4);
     pillarGeo.translate(0, 0.5, 0);
     const pillarGeoJ = jitterGeometry(pillarGeo, 0.06, 3, 2.5);
@@ -588,7 +682,7 @@ export class World {
       dummy.scale.set(1 + (i % 3) * 0.06, h, 1 + (i % 2) * 0.06);
       dummy.updateMatrix();
       pillars.setMatrixAt(i, dummy.matrix);
-      this.addCollider(x, z, 0.85);
+      this.addCollider(x, z, 0.85, gy - 0.5, gy + 0.3 + h + 0.5);
       if (h > 2.5) {
         dummy.position.set(x, gy + 0.3 + h + 0.12, z);
         dummy.rotation.set(0, a, 0);
@@ -605,6 +699,7 @@ export class World {
 
     // Feuerschalen
     const bowlMat = new THREE.MeshStandardMaterial({ color: 0x4a463f, roughness: 0.55, metalness: 0.6 });
+    addWorldDetail(bowlMat, detail, { scale: 0.45, strength: 0.45, camFade: 1.6 });
     const flameMat = new THREE.MeshBasicMaterial({
       color: new THREE.Color(0xff7a2a).multiplyScalar(2.2),
       transparent: true,
@@ -641,7 +736,7 @@ export class World {
       bowl.add(stem, foot, dish, coals);
       bowl.position.set(x, 0, z);
       this.scene.add(bowl);
-      this.addCollider(x, z, 0.55);
+      this.addCollider(x, z, 0.55, heightAt(x, z) - 0.4, heightAt(x, z) + 1.45);
 
       const flame = new THREE.Mesh(new THREE.ConeGeometry(0.42, 1.25, 8, 1, true), flameMat.clone());
       flame.position.set(x, 1.72, z);
@@ -722,12 +817,18 @@ export class World {
       const s = kind === 'pine' ? 0.8 + rng() * 0.75 : 0.85 + rng() * 0.55;
       trees.push({ x, z, y, s, rot: rng() * TAU, leanX: (rng() - 0.5) * 0.1, leanZ: (rng() - 0.5) * 0.1, kind });
       placed.push({ x, z, r: 1.5 });
-      this.addCollider(x, z, 0.5 * s + 0.15);
+      this.addCollider(x, z, 0.5 * s + 0.15, y - 1, y + 2.4 * s);
+      // Krone blockt Geschosse, ohne die Bewegung am Boden zu behindern
+      if (kind === 'pine') this.addCollider(x, z, 1.35 * s, y + 1.2 * s, y + 6.6 * s, true);
+      else this.addCollider(x, z, 2.0 * s, y + 2.2 * s, y + 6.3 * s, true);
     }
 
     const dummy = new THREE.Object3D();
-    const barkMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1 });
-    addWorldDetail(barkMat, detail, { scale: 0.9, strength: 1.1, moss: 0.35, mossColor: 0x2f4a1c });
+    const barkOpts = { scale: 0.9, strength: 1.1, moss: 0.35, mossColor: 0x2f4a1c, camFade: 2.4 };
+    const pineBarkMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1 });
+    addWorldDetail(pineBarkMat, detail, { ...barkOpts, trunkFade: { y: 3.9, r: 3.0 } });
+    const oakBarkMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1 });
+    addWorldDetail(oakBarkMat, detail, { ...barkOpts, trunkFade: { y: 4.1, r: 3.4 } });
 
     const pines = trees.filter((t) => t.kind === 'pine');
     const oaks = trees.filter((t) => t.kind === 'oak');
@@ -735,7 +836,7 @@ export class World {
     // Kiefern
     const pineTrunkGeo = new THREE.CylinderGeometry(0.18, 0.42, 5.2, 7, 3);
     pineTrunkGeo.translate(0, 2.6, 0);
-    const pineTrunks = new THREE.InstancedMesh(jitterGeometry(pineTrunkGeo, 0.06, 4, 3), barkMat, pines.length);
+    const pineTrunks = new THREE.InstancedMesh(jitterGeometry(pineTrunkGeo, 0.06, 4, 3), pineBarkMat, pines.length);
     const pineLayers = [
       { y: 2.2, r: 1.75, h: 1.0 },
       { y: 3.35, r: 1.45, h: 0.95 },
@@ -745,7 +846,7 @@ export class World {
     ];
     const needleGeo = jitterGeometry(new THREE.ConeGeometry(1, 2.4, 10, 3), 0.18, 17, 1.6);
     const needleMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true });
-    addWorldDetail(needleMat, detail, { scale: 0.6, strength: 0.6, sway: 0.0045 });
+    addWorldDetail(needleMat, detail, { scale: 0.6, strength: 0.6, sway: 0.0045, instFade: 1.7 });
     const needles = new THREE.InstancedMesh(needleGeo, needleMat, pines.length * pineLayers.length);
     const pinePalette = [0x1c3a26, 0x234530, 0x2c5232, 0x1f3f2e, 0x31573a];
 
@@ -774,10 +875,10 @@ export class World {
     // Laubbäume
     const oakTrunkGeo = new THREE.CylinderGeometry(0.26, 0.5, 3.4, 8, 3);
     oakTrunkGeo.translate(0, 1.7, 0);
-    const oakTrunks = new THREE.InstancedMesh(jitterGeometry(oakTrunkGeo, 0.1, 9, 2.2), barkMat, oaks.length);
+    const oakTrunks = new THREE.InstancedMesh(jitterGeometry(oakTrunkGeo, 0.1, 9, 2.2), oakBarkMat, oaks.length);
     const blobGeo = jitterGeometry(new THREE.IcosahedronGeometry(1, 2), 0.32, 23, 1.4);
     const leafMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, flatShading: true });
-    addWorldDetail(leafMat, detail, { scale: 0.7, strength: 0.7, sway: 0.006 });
+    addWorldDetail(leafMat, detail, { scale: 0.7, strength: 0.7, sway: 0.006, instFade: 1.45 });
     const blobsPer = 5;
     const leaves = new THREE.InstancedMesh(blobGeo, leafMat, oaks.length * blobsPer);
     const oakPalette = [0x2e5426, 0x3b6a2c, 0x4a7a30, 0x56762c, 0x6d7a2a, 0x9a6a24, 0xa44a22, 0xb88a2a];
@@ -820,7 +921,7 @@ export class World {
     // ---- Büsche (ohne Kollision)
     const bushGeo = jitterGeometry(new THREE.IcosahedronGeometry(1, 1), 0.25, 31, 1.7);
     const bushMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true });
-    addWorldDetail(bushMat, detail, { scale: 0.8, strength: 0.6, sway: 0.05 });
+    addWorldDetail(bushMat, detail, { scale: 0.8, strength: 0.6, sway: 0.05, instFade: 1.35, camFade: 1.2 });
     const BUSHES = 420;
     const bushes = new THREE.InstancedMesh(bushGeo, bushMat, BUSHES);
     let bn = 0;
@@ -876,13 +977,14 @@ export class World {
       const sz = (0.6 + rng() * 1.4) * k;
       if (!farEnough(x, z, 1.8)) continue;
       if (!slopeOk(x, z, 3.2)) continue;
-      rocks.push({ x, z, y: heightAt(x, z) + sy * 0.15, sx, sy, sz, rx: rng() * 0.4, ry: rng() * TAU, rz: rng() * 0.4 });
+      const ry = heightAt(x, z) + sy * 0.15;
+      rocks.push({ x, z, y: ry, sx, sy, sz, rx: rng() * 0.4, ry: rng() * TAU, rz: rng() * 0.4 });
       placed.push({ x, z, r: Math.max(sx, sz) * 0.9 });
-      this.addCollider(x, z, Math.max(sx, sz) * 0.78);
+      this.addCollider(x, z, Math.max(sx, sz) * 0.78, ry - sy * 1.4, ry + sy * 1.2);
     }
     const rockGeo = jitterGeometry(new THREE.IcosahedronGeometry(1, 2), 0.38, 41, 1.1);
     const rockMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92, flatShading: true });
-    addWorldDetail(rockMat, detail, { scale: 0.45, strength: 0.9, moss: 0.85 });
+    addWorldDetail(rockMat, detail, { scale: 0.45, strength: 0.9, moss: 0.85, camFade: 2.2 });
     const rockMesh = new THREE.InstancedMesh(rockGeo, rockMat, rocks.length);
     rockMesh.castShadow = true;
     rockMesh.receiveShadow = true;
@@ -899,7 +1001,7 @@ export class World {
     // ---- Verstreute Trümmer rund um die Arena
     const rubbleGeo = jitterGeometry(new THREE.BoxGeometry(1, 1, 1, 2, 2, 2), 0.08, 51, 2);
     const rubbleMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95 });
-    addWorldDetail(rubbleMat, detail, { scale: 0.5, strength: 0.7, moss: 0.6 });
+    addWorldDetail(rubbleMat, detail, { scale: 0.5, strength: 0.7, moss: 0.6, camFade: 1.8 });
     const RUBBLE = 44;
     const rubble = new THREE.InstancedMesh(rubbleGeo, rubbleMat, RUBBLE);
     rubble.castShadow = true;
@@ -1028,8 +1130,8 @@ export class World {
     return heightAt(x, z);
   }
 
-  private addCollider(x: number, z: number, r: number): void {
-    this.colliders.push({ x, z, r });
+  private addCollider(x: number, z: number, r: number, y0 = -Infinity, y1 = Infinity, air = false): void {
+    this.colliders.push({ x, z, r, y0, y1, air });
   }
 
   private buildGrid(): void {
@@ -1057,6 +1159,7 @@ export class World {
         const arr = this.grid.get(this.cellKey(cx + dx, cz + dz));
         if (!arr) continue;
         for (const c of arr) {
+          if (c.air) continue;
           const ox = pos.x - c.x;
           const oz = pos.z - c.z;
           const minD = c.r + radius;
@@ -1087,6 +1190,7 @@ export class World {
         const arr = this.grid.get(this.cellKey(cx + dx, cz + dz));
         if (!arr) continue;
         for (const c of arr) {
+          if (c.air) continue;
           const ox = x - c.x;
           const oz = z - c.z;
           const minD = c.r + radius;
@@ -1095,6 +1199,81 @@ export class World {
       }
     }
     return true;
+  }
+
+  /** Erstes Hindernis (Stamm, Krone, Fels, Saeule, Feuerschale) auf der Strecke a→b. */
+  blockShot(
+    ax: number,
+    ay: number,
+    az: number,
+    bx: number,
+    by: number,
+    bz: number,
+    radius: number,
+  ): ShotBlock | null {
+    const dx = bx - ax;
+    const dy = by - ay;
+    const dz = bz - az;
+    const len2 = dx * dx + dz * dz;
+    const cx0 = Math.floor(Math.min(ax, bx) / CELL) - 1;
+    const cx1 = Math.floor(Math.max(ax, bx) / CELL) + 1;
+    const cz0 = Math.floor(Math.min(az, bz) / CELL) - 1;
+    const cz1 = Math.floor(Math.max(az, bz) / CELL) + 1;
+    let bestT = 2;
+    let hit: ShotBlock | null = null;
+    for (let cx = cx0; cx <= cx1; cx++) {
+      for (let cz = cz0; cz <= cz1; cz++) {
+        const arr = this.grid.get(this.cellKey(cx, cz));
+        if (!arr) continue;
+        for (const c of arr) {
+          const R = c.r + radius;
+          const fx = ax - c.x;
+          const fz = az - c.z;
+          let tA: number;
+          let tB: number;
+          if (len2 < 1e-9) {
+            if (fx * fx + fz * fz > R * R) continue;
+            tA = 0;
+            tB = 1;
+          } else {
+            const B = 2 * (fx * dx + fz * dz);
+            const C = fx * fx + fz * fz - R * R;
+            const disc = B * B - 4 * len2 * C;
+            if (disc < 0) continue;
+            const sq = Math.sqrt(disc);
+            tA = (-B - sq) / (2 * len2);
+            tB = (-B + sq) / (2 * len2);
+            if (tB < 0 || tA > 1) continue;
+          }
+          let ty0 = -Infinity;
+          let ty1 = Infinity;
+          if (Math.abs(dy) < 1e-9) {
+            if (ay < c.y0 || ay > c.y1) continue;
+          } else {
+            const u0 = (c.y0 - ay) / dy;
+            const u1 = (c.y1 - ay) / dy;
+            ty0 = Math.min(u0, u1);
+            ty1 = Math.max(u0, u1);
+          }
+          // Startet das Geschoss bereits im Hindernis (z. B. Gegner unter einer Krone), zaehlt es nicht
+          if (tA <= 0 && ty0 <= 0) continue;
+          const lo = Math.max(0, tA, ty0);
+          const hi = Math.min(1, tB, ty1);
+          if (lo > hi || lo >= bestT) continue;
+          bestT = lo;
+          const px = ax + dx * lo;
+          const py = ay + dy * lo;
+          const pz = az + dz * lo;
+          if (tA >= ty0) {
+            const l = Math.hypot(px - c.x, pz - c.z) || 1;
+            hit = { t: lo, x: px, y: py, z: pz, nx: (px - c.x) / l, ny: 0, nz: (pz - c.z) / l };
+          } else {
+            hit = { t: lo, x: px, y: py, z: pz, nx: 0, ny: dy > 0 ? -1 : 1, nz: 0 };
+          }
+        }
+      }
+    }
+    return hit;
   }
 
   /** Sucht einen freien Spawn-Punkt um (cx, cz) im Radiusbereich. */

@@ -512,6 +512,19 @@ canvas {
   opacity: 1;
 }
 
+.crosshair.bow.charging:not(.ready) .ring {
+  opacity: 0.5;
+}
+
+.crosshair.bow.ready .ring {
+  filter: drop-shadow(0 0 9px rgba(111, 231, 200, 0.9));
+}
+
+.crosshair.bow.ready .dot {
+  background: #8ff2e0;
+  box-shadow: 0 0 9px rgba(111, 231, 200, 0.95);
+}
+
 .crosshair .hitmark {
   position: absolute;
   left: -10px;
@@ -553,6 +566,145 @@ canvas {
   }
 }
 
+/* ------------------------------------------------------- Combo & Banner */
+.combo {
+  position: absolute;
+  right: 4.5vw;
+  top: 34%;
+  text-align: right;
+  opacity: 0;
+  transform: translateX(24px);
+  transition: opacity 0.18s, transform 0.18s;
+  --tier: #f4e3bb;
+}
+
+.combo.show {
+  opacity: 1;
+  transform: translateX(0);
+}
+
+.combo[data-tier='1'] {
+  --tier: #ffd36e;
+}
+.combo[data-tier='2'] {
+  --tier: #ff9a4a;
+}
+.combo[data-tier='3'] {
+  --tier: #ff5a5a;
+}
+
+.combo-num {
+  font-family: Georgia, 'Times New Roman', serif;
+  font-style: italic;
+  font-weight: 700;
+  font-size: 62px;
+  line-height: 1;
+  color: var(--tier);
+  text-shadow: 0 4px 18px rgba(0, 0, 0, 0.85), 0 0 26px color-mix(in srgb, var(--tier) 45%, transparent);
+  transform-origin: right center;
+  font-variant-numeric: tabular-nums;
+}
+
+.combo-num.bump {
+  animation: bump 0.16s ease-out;
+}
+
+@keyframes bump {
+  0% {
+    transform: scale(1.34) rotate(-3deg);
+  }
+  100% {
+    transform: scale(1) rotate(0);
+  }
+}
+
+.combo-lbl {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.42em;
+  color: rgba(244, 227, 187, 0.8);
+  text-shadow: 0 2px 6px #000;
+}
+
+.combo-rank {
+  margin-top: 4px;
+  min-height: 18px;
+  font-family: Georgia, serif;
+  font-size: 15px;
+  letter-spacing: 0.2em;
+  color: var(--tier);
+  text-shadow: 0 2px 8px #000;
+}
+
+.combo-time {
+  margin: 7px 0 0 auto;
+  width: 96px;
+  height: 2px;
+  background: rgba(0, 0, 0, 0.5);
+}
+
+.combo-time div {
+  height: 100%;
+  background: var(--tier);
+  transform-origin: right;
+}
+
+.banner {
+  position: absolute;
+  left: 50%;
+  bottom: 27%;
+  transform: translateX(-50%);
+  text-align: center;
+  opacity: 0;
+  white-space: nowrap;
+}
+
+.banner.show {
+  animation: banner 1.15s cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+}
+
+.banner .big {
+  font-family: Georgia, serif;
+  font-style: italic;
+  font-size: 30px;
+  letter-spacing: 0.14em;
+  color: #cbf6ff;
+  text-shadow: 0 0 24px rgba(110, 220, 255, 0.85), 0 3px 10px #000;
+}
+
+.banner .small {
+  margin-top: 4px;
+  font-size: 10px;
+  letter-spacing: 0.34em;
+  text-transform: uppercase;
+  color: rgba(203, 246, 255, 0.8);
+  text-shadow: 0 2px 6px #000;
+}
+
+@keyframes banner {
+  0% {
+    opacity: 0;
+    transform: translateX(-50%) scale(1.5);
+    filter: blur(6px);
+  }
+  14% {
+    opacity: 1;
+    transform: translateX(-50%) scale(1);
+    filter: blur(0);
+  }
+  75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(-50%) translateY(-12px);
+  }
+}
+
+.btn.opt {
+  margin-top: 14px;
+}
+
 /* --------------------------------------------------------- Damage text */
 .dmg-layer {
   position: fixed;
@@ -565,19 +717,23 @@ canvas {
 .dmg {
   position: absolute;
   transform: translate(-50%, -50%);
-  font-weight: 800;
-  font-size: 18px;
-  letter-spacing: 0.02em;
+  font-family: 'Arial Black', 'Segoe UI', system-ui, sans-serif;
+  font-weight: 900;
+  font-size: 19px;
+  letter-spacing: 0.01em;
   color: #fff;
-  text-shadow: 0 2px 5px rgba(0, 0, 0, 0.95), 0 0 12px rgba(0, 0, 0, 0.5);
+  -webkit-text-stroke: 3px rgba(8, 6, 10, 0.85);
+  paint-order: stroke fill;
+  text-shadow: 0 3px 6px rgba(0, 0, 0, 0.8);
   will-change: transform, opacity;
   white-space: nowrap;
 }
 
 .dmg.crit {
-  font-size: 27px;
+  font-size: 31px;
   color: #ffd36e;
-  text-shadow: 0 2px 6px #000, 0 0 18px rgba(255, 190, 80, 0.55);
+  -webkit-text-stroke: 4px #3a1204;
+  text-shadow: 0 3px 8px #000, 0 0 22px rgba(255, 170, 60, 0.75);
 }
 
 .dmg.heal {
@@ -677,6 +833,7 @@ canvas {
   background: radial-gradient(ellipse at 50% 40%, rgba(10, 13, 20, 0.55), rgba(4, 5, 9, 0.92) 75%);
   backdrop-filter: blur(3px);
   padding: 32px;
+  animation: fadeIn 0.14s ease-out;
 }
 
 .screen::before {
@@ -868,7 +1025,7 @@ canvas {
   transition: transform 0.16s ease, border-color 0.16s, box-shadow 0.16s;
   position: relative;
   overflow: hidden;
-  animation: cardIn 0.4s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  animation: cardIn 0.32s cubic-bezier(0.17, 0.84, 0.32, 1.28) backwards;
 }
 
 .card::before {
@@ -880,23 +1037,89 @@ canvas {
 }
 
 .card:nth-child(2) {
-  animation-delay: 0.07s;
+  animation-delay: 0.05s;
 }
 .card:nth-child(3) {
-  animation-delay: 0.14s;
+  animation-delay: 0.1s;
 }
 
+/* Karten knallen rein: nach wenigen Frames voll deckend, dann federn sie aus */
 @keyframes cardIn {
   from {
     opacity: 0;
-    transform: translateY(20px) scale(0.97);
+    transform: translateY(54px) scale(0.86);
   }
+  28% {
+    opacity: 1;
+  }
+}
+
+/* Lichtstreif, sobald gewählt werden darf */
+.card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(105deg, transparent 36%, rgba(255, 236, 190, 0.22) 50%, transparent 64%);
+  transform: translateX(-105%);
+}
+.ready .card::after {
+  transform: translateX(105%);
+  transition: transform 0.45s ease-out;
+}
+.ready .card {
+  border-color: color-mix(in srgb, var(--rarity, #e8c37a) 62%, transparent);
 }
 
 .card:hover {
   transform: translateY(-6px);
   border-color: var(--rarity, #e8c37a);
   box-shadow: 0 30px 70px rgba(0, 0, 0, 0.6), 0 0 40px rgba(232, 195, 122, 0.1);
+}
+
+/* Sperre nach dem Öffnen eines Auswahlfensters (Schutz beim Dauerklicken):
+   alles sieht voll aus, reagiert nur noch nicht – angezeigt wird das allein vom Balken */
+.guarded .card,
+.guarded .wp-slot,
+.guarded .btn {
+  cursor: default;
+}
+.guarded .card:hover {
+  transform: none;
+  border-color: rgba(232, 195, 122, 0.3);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+}
+.guarded .btn:hover,
+.guarded .wp-slot:hover {
+  transform: none;
+  filter: none;
+}
+
+.arm {
+  margin-top: 24px;
+  width: 240px;
+  text-align: center;
+  font-size: 11px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: rgba(214, 200, 172, 0.75);
+  visibility: hidden;
+}
+.guarded .arm {
+  visibility: visible;
+}
+.arm span {
+  visibility: hidden;
+}
+.pressed .arm span {
+  visibility: visible;
+}
+.arm i {
+  display: block;
+  margin-top: 8px;
+  height: 3px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #e8c37a calc(var(--arm, 0) * 100%), rgba(232, 195, 122, 0.18) 0);
 }
 
 .card .icon {

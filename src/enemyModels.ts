@@ -517,7 +517,7 @@ function getTemplate(type: EnemyType): Template {
   let tpl = templates.get(type);
   if (tpl) return tpl;
   const [rim, rimS] = RIM[type];
-  const mat = makeCharMaterial(rim, rimS);
+  const mat = makeCharMaterial(rim, rimS * 2.2, THREE.FrontSide, 0.5);
   const shadow = type === 'brute' || type === 'boss';
   const R = new Rig(mat, shadow);
   const root = new THREE.Group();
@@ -549,12 +549,21 @@ export interface EnemyModel {
   owned: THREE.Material[];
 }
 
+/**
+ * Dauerhafte Materialien für abgetrennte Körperteile: die eigenen Materialien
+ * eines Gegners werden beim Tod entsorgt, die der Vorlage bleiben.
+ */
+export function gibMaterials(type: EnemyType): { body: THREE.Material; glow: THREE.Material } {
+  const tpl = getTemplate(type);
+  return { body: tpl.mat, glow: tpl.own[0] ?? tpl.mat };
+}
+
 /** Erzeugt eine Gegnerfigur (geteilte Geometrie, eigene Materialien). */
 export function createEnemyModel(type: EnemyType): EnemyModel {
   const tpl = getTemplate(type);
   const visual = tpl.root.clone(true);
   const [rim, rimS] = RIM[type];
-  const body = makeCharMaterial(rim, rimS);
+  const body = makeCharMaterial(rim, rimS * 2.2, THREE.FrontSide, 0.5);
   const owned: THREE.Material[] = [];
   const swap = new Map<THREE.Material, THREE.Material>();
   swap.set(tpl.mat, body);

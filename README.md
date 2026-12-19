@@ -2,7 +2,7 @@
 
 # Klingensturm — Horden des Zwielichts
 
-**▶ Direkt im Browser spielen: https://philippgoldmann12-web.github.io/klingensturm/**
+Fork von [philippgoldmann12-web/klingensturm](https://github.com/philippgoldmann12-web/klingensturm) mit überarbeitetem Kampfgefühl und neuen visuellen Effekten. Die unveränderte Originalfassung läuft unter https://philippgoldmann12-web.github.io/klingensturm/.
 
 Ein 3D-Horden-Survivor im Browser (Three.js + Vite + TypeScript), komplett mit prozeduraler Grafik ohne externe Assets.
 
@@ -23,14 +23,23 @@ Produktions-Build: `npm run build`, Vorschau davon: `npm run preview`.
 | --- | --- |
 | `W` `A` `S` `D` / Pfeiltasten | Bewegen (relativ zur Kamera) |
 | Maus | Umsehen & Zielen (Pointer Lock) |
-| Linke Maustaste | Aktive **Nahkampfwaffe** – Klick = Kombo, **gedrückt halten** = Spezialangriff der Waffe |
-| Rechte Maustaste | Aktive **Fernkampfwaffe** – **gedrückt halten** lädt auf (Dauerfeuerwaffen schießen solange gehalten). Beim Zielen Schulterblick, Fadenkreuz frei nach oben/unten |
+| Linke Maustaste | Aktive **Nahkampfwaffe** – Klick = Kombo (schlägt schon beim Drücken), **gedrückt halten** und loslassen = Spezialangriff der Waffe |
+| Rechte Maustaste | Aktive **Fernkampfwaffe** – **gedrückt halten** lädt auf; erst ab halber Spannung löst Loslassen einen Schuss aus (Dauerfeuerwaffen schießen, solange gehalten wird). Beim Zielen Schulterblick, Fadenkreuz frei nach oben/unten |
 | `1` … `9`, `0` | Waffe aus Slot 1–10 ausrüsten (Nahkampf → Linksklick, Fernkampf → Rechtsklick) |
 | Mausrad | Kameraabstand ändern |
-| `Shift` / `Leertaste` | Sprint-Ausweichen mit kurzer Unverwundbarkeit |
+| `Shift` / `Leertaste` | Sprint-Ausweichen mit kurzer Unverwundbarkeit, im letzten Moment = perfektes Ausweichen |
 | `1` `2` `3` / Klick | Upgrade-Karte bei Stufenaufstieg wählen |
-| `Esc` / `P` | Pause (Klick auf den Pause-Bildschirm setzt fort) |
+| `Esc` / `P` | Pause (Klick auf den Pause-Bildschirm setzt fort, dort auch die Stärke des Kamerawackelns) |
 | `M` | Ton stumm schalten |
+
+## Kampfgefühl
+
+- **Direkt:** Der Schlag startet beim Drücken der Taste. Frühe Klicks werden gepuffert, der nächste Kombo-Schritt bricht die Erholung ab.
+- **Zielhilfe:** Nahkampfangriffe richten sich auf den nächsten Gegner in Blickrichtung aus und machen einen kurzen Ausfallschritt.
+- **Wucht:** Hit-Stop je nach Waffe und Treffer, zitternde und weggeschleuderte Gegner, zerberstende Körper, Kamerastoß in Schlagrichtung.
+- **Finisher:** Der letzte Schlag jeder Kombo trifft härter und hat eine eigene Animation.
+- **Perfektes Ausweichen:** Kurz vor einem Treffer ausweichen bringt Zeitlupe, eine kürzere Abklingzeit und einen garantierten kritischen Gegenschlag.
+- **Kombozähler:** Treffer in Folge zählen hoch (Stark, Wütend, Klingensturm, Entfesselt).
 
 ## Spielprinzip
 
@@ -41,7 +50,7 @@ Produktions-Build: `npm run build`, Vorschau davon: `npm run preview`.
 - Bei jedem Stufenaufstieg gibt es 3 zufällige Verbesserungen (18 Upgrades in drei Seltenheitsstufen: Schaden, Reichweite, Tempo, Krit, Lebensraub, Mehrfachschuss, Durchschlag, Magnet usw.).
 - Große, frei begehbare Karte (ca. 168 m Radius) mit Steinkreis-Arena, Ruinen, Wäldern, Felsen und Bergkulisse unter Dämmerlicht.
 - **Waffen:** Nach jeder 3. Welle wählst du aus 3 neuen Waffen (bei vollem Inventar ersetzt du eine). 22 Waffen insgesamt – 12 Nahkampf (Schwert, Zwillingsdolche, Kriegshammer, Sturmspeer, Sense, Katana, Berserkeraxt, Glutklinge, Eisfang, Sturmbringer, Kettenmorgenstern, Rapier) und 10 Fernkampf (Bogen, Armbrust, Wurfbeile, Glutstab, Frostzepter, Sturmzepter, Sonnenspeer, Chakram, Totenkopfstab, Splitterstab). Jede hat eigenes Modell, Angriffsstil und Spezialangriff; Effekte wie Brennen, Frost, Betäubung, Kettenblitz, Explosionen, Zielsuche und Abpraller.
-- Prozedurale Audio-Synthese (WebAudio) für Kampf, Treffer, Aufstieg und Ambiente.
+- Prozedurale Audio-Synthese (WebAudio) mit geschichteten Treffersounds, Hall und Kompressor.
 
 ## Technik
 
@@ -57,8 +66,10 @@ Produktions-Build: `npm run build`, Vorschau davon: `npm run preview`.
 - `src/grass.ts` – GPU-Gras (~78 000 Halme) mit Wind und Spieler-Verdrängung
 - `src/ambient.ts` – Staub, Pollen und Glühwürmchen
 - `src/fog.ts` – Höhennebel mit Sonnen-Streulicht (ersetzt den Standardnebel)
-- `src/postfx.ts` – Bloom, Farbkorrektur, Vignette, Filmkorn, Treffer-Aberration
-- `src/effects.ts` – Partikel, Ringe, Schnittbögen, Telegraphen
+- `src/postfx.ts` – Bloom, Farbkorrektur, Vignette, Filmkorn, Druckwellen-Verzerrung, Radialunschärfe, Zeitlupen-Tönung
+- `src/time.ts` – Hit-Stop und Zeitlupe
+- `src/camera.ts` – Kamerawackeln, Kamerastoß und Zoom-Impuls
+- `src/effects.ts` / `src/vfx/` – Treffer- und Explosionseffekte: Partikel, Schnittbögen, Druckwellen, Bodenspuren, Trümmer
 - `src/upgrades.ts` – Upgrade-Katalog und Auswahl
 - `src/ui.ts` / `src/style.css` – HUD, Bildschirme, Schadenszahlen
 - `src/audio.ts` – Sound-Synthese

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { Rarity, Upgrade } from './upgrades';
 import { weaponById, type WeaponDef } from './weapons';
-import { formatTime } from './math';
+import { clamp, formatTime } from './math';
 
 type DmgKind = 'normal' | 'crit' | 'heal' | 'arrow' | 'player' | 'dot';
 
@@ -12,6 +12,7 @@ interface DmgText {
   life: number;
   maxLife: number;
   vy: number;
+  vx: number;
   offsetX: number;
   scale: number;
 }
@@ -22,6 +23,9 @@ export class UI {
   onStart: (() => void) | null = null;
   onResume: (() => void) | null = null;
   onRestart: (() => void) | null = null;
+  onShakeChange: ((strength: number) => void) | null = null;
+  /** Stärke des Kamerawackelns (im Pausemenü einstellbar) */
+  shakeStrength = 1;
 
   readonly hud: HTMLDivElement;
   private root: HTMLDivElement;
@@ -77,6 +81,13 @@ export class UI {
   private cards: Upgrade[] = [];
   private pickHandler: ((u: Upgrade) => void) | null = null;
 
+  /** Schutz vor versehentlicher Wahl beim Dauerklicken, siehe guard() */
+  private armed = false;
+  private downArmed = false;
+  private lastPress = 0;
+  private guardToken = 0;
+  private guardScreen: HTMLElement | null = null;
+
   private dmgPool: DmgText[] = [];
   private dmgCursor = 0;
   private hitmarkTimer = 0;
@@ -94,6 +105,15 @@ export class UI {
   private lastKills = -1;
   private lastTime = '';
   private lastBossFrac = -1;
+
+  private comboEl!: HTMLDivElement;
+  private comboNum!: HTMLDivElement;
+  private comboRank!: HTMLDivElement;
+  private comboBar!: HTMLDivElement;
+  private lastCombo = 0;
+  private bannerEl!: HTMLDivElement;
+  private bannerTimer = 0;
+  private shakeBtn!: HTMLButtonElement;
 
   constructor() {
     this.root = document.createElement('div');
@@ -168,6 +188,13 @@ export class UI {
         </div>
 
         <div class="announce" id="announce"><div class="big"></div><div class="small"></div></div>
+        <div class="combo" id="combo">
+          <div class="combo-num" id="combo-num">0</div>
+          <div class="combo-lbl">TREFFER</div>
+          <div class="combo-rank" id="combo-rank"></div>
+          <div class="combo-time"><div id="combo-bar"></div></div>
+        </div>
+        <div class="banner" id="banner"><div class="big"></div><div class="small"></div></div>
       </div>
 
       <div class="screen" id="screen-start">
@@ -180,7 +207,7 @@ export class UI {
           <div class="ctrl"><span class="keys"><kbd>Maus</kbd></span><span class="what">Umsehen &amp; Zielen</span></div>
           <div class="ctrl"><span class="keys"><kbd>Linksklick</kbd></span><span class="what">Nahkampfwaffe<br>Halten: Spezialangriff</span></div>
           <div class="ctrl"><span class="keys"><kbd>Rechtsklick</kbd></span><span class="what">Fernkampfwaffe<br>Halten: aufladen</span></div>
-          <div class="ctrl"><span class="keys"><kbd>Shift</kbd><kbd>Leertaste</kbd></span><span class="what">Sprint mit Unverwundbarkeit</span></div>
+          <div class="ctrl"><span class="keys"><kbd>Shift</kbd><kbd>Leertaste</kbd></span><span class="what">Ausweichen · im letzten Moment: Zeitlupe</span></div>
           <div class="ctrl"><span class="keys"><kbd>1</kbd><kbd>…</kbd><kbd>0</kbd></span><span class="what">Waffe wechseln</span></div>
           <div class="ctrl"><span class="keys"><kbd>Esc</kbd></span><span class="what">Pause</span></div>
         </div>
@@ -192,6 +219,7 @@ export class UI {
         <h1 class="title" style="font-size: clamp(38px, 5vw, 64px); margin-top: 14px">Klingensturm</h1>
         <div class="ornament"><span>Die Horde wartet</span></div>
         <button class="btn" id="btn-resume">Weiterspielen</button>
+        <button class="btn ghost opt" id="btn-shake"></button>
         <div class="pause-note">Klicke, um die Maus wieder zu sperren</div>
       </div>
 
@@ -245,6 +273,12 @@ export class UI {
     this.hitflash = this.root.querySelector('.hitflash') as HTMLDivElement;
     this.lowhp = this.root.querySelector('.lowhp') as HTMLDivElement;
     this.dmgLayer = this.root.querySelector('.dmg-layer') as HTMLDivElement;
+    this.comboEl = $('combo');
+    this.comboNum = $('combo-num');
+    this.comboRank = $('combo-rank');
+    this.comboBar = $('combo-bar');
+    this.bannerEl = $('banner');
+    this.shakeBtn = $('btn-shake');
 
     this.startScreen = $('screen-start');
     this.pauseScreen = $('screen-pause');
@@ -264,13 +298,45 @@ export class UI {
     this.wpCards = $('wp-cards');
     this.wpReplace = $('wp-replace');
     this.wpSlots = $('wp-slots');
-    $('wp-back').addEventListener('click', () => this.showWpCards());
-    $('wp-skip').addEventListener('click', () => this.finishWp(null, -1));
+    window.addEventListener(
+      'mousedown',
+      () => {
+        this.notePress();
+        this.downArmed = this.armed;
+      },
+      true,
+    );
+    window.addEventListener(
+      'keydown',
+      (e) => {
+        if (/^(Digit\d|Numpad\d|Space|Enter)$/.test(e.code)) this.notePress();
+      },
+      true,
+    );
+    $('wp-back').addEventListener('click', () => {
+      if (this.canClick()) this.showWpCards();
+    });
+    $('wp-skip').addEventListener('click', () => {
+      if (this.canClick()) this.finishWp(null, -1);
+    });
 
     $('btn-play').addEventListener('click', () => this.onStart?.());
     // Klick irgendwo auf den Pause-Bildschirm setzt das Spiel fort
     this.pauseScreen.addEventListener('click', () => this.onResume?.());
-    $('btn-restart').addEventListener('click', () => this.onRestart?.());
+    $('btn-restart').addEventListener('click', () => {
+      if (this.canClick()) this.onRestart?.();
+    });
+    const stored = Number(readSetting('klingensturm.shake') ?? '1');
+    this.shakeStrength = [0, 0.5, 1].includes(stored) ? stored : 1;
+    this.showShakeLabel();
+    this.shakeBtn.addEventListener('click', (e) => {
+      // nicht als "Weiterspielen" werten
+      e.stopPropagation();
+      this.shakeStrength = this.shakeStrength === 1 ? 0.5 : this.shakeStrength === 0.5 ? 0 : 1;
+      writeSetting('klingensturm.shake', String(this.shakeStrength));
+      this.showShakeLabel();
+      this.onShakeChange?.(this.shakeStrength);
+    });
 
     // Damage-Text-Pool
     for (let i = 0; i < 56; i++) {
@@ -285,12 +351,15 @@ export class UI {
         life: 0,
         maxLife: 1,
         vy: 1.6,
+        vx: 0,
         offsetX: 0,
         scale: 1,
       });
     }
 
     window.addEventListener('keydown', (e) => {
+      // gehaltene Tasten und Eingaben während der Sperre wählen nichts aus
+      if (e.repeat || !this.armed) return;
       if (!this.weaponScreen.classList.contains('hidden')) {
         const m = /^(?:Digit|Numpad)(\d)$/.exec(e.code);
         const replacing = !this.wpReplace.classList.contains('hidden');
@@ -315,6 +384,89 @@ export class UI {
     });
   }
 
+  private notePress(): void {
+    this.lastPress = performance.now();
+    // Erst wer während der Sperre wirklich klickt, bekommt den Hinweis zu lesen
+    if (!this.armed) this.guardScreen?.classList.add('pressed');
+  }
+
+  /** Zählt ein Klick? Nur wenn er nach dem Entsperren begonnen hat. */
+  private canClick(): boolean {
+    return this.armed && this.downArmed;
+  }
+
+  /**
+   * Sperrt ein Auswahlfenster für `minMs` und so lange, wie noch gehämmert wird:
+   * Erst nach einer kurzen Klickpause lässt sich etwas anwählen.
+   */
+  private guard(screen: HTMLElement, minMs: number): void {
+    const QUIET = 350;
+    const token = ++this.guardToken;
+    const opened = performance.now();
+    this.armed = false;
+    this.downArmed = false;
+    screen.classList.remove('ready', 'pressed');
+    screen.classList.add('guarded');
+    this.guardScreen = screen;
+    let bar = screen.querySelector<HTMLDivElement>('.arm');
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.className = 'arm';
+      bar.innerHTML = '<span>Kurz nicht klicken …</span><i></i>';
+      screen.appendChild(bar);
+    }
+    const tick = () => {
+      if (token !== this.guardToken) return;
+      const now = performance.now();
+      const until = Math.max(opened + minMs, this.lastPress + QUIET);
+      if (now >= until) {
+        this.armed = true;
+        screen.classList.remove('guarded', 'pressed');
+        screen.classList.add('ready');
+        return;
+      }
+      bar.style.setProperty('--arm', clamp(1 - (until - now) / Math.max(minMs, QUIET), 0, 1).toFixed(3));
+      requestAnimationFrame(tick);
+    };
+    tick();
+  }
+
+  private showShakeLabel(): void {
+    this.shakeBtn.textContent = `Kamerawackeln: ${this.shakeStrength === 1 ? 'Voll' : this.shakeStrength > 0 ? 'Halb' : 'Aus'}`;
+  }
+
+  // ------------------------------------------------------- Combo & Banner
+  setCombo(count: number, timeFrac: number): void {
+    const visible = count >= 3;
+    if (count !== this.lastCombo) {
+      const rose = count > this.lastCombo;
+      this.lastCombo = count;
+      this.comboEl.classList.toggle('show', visible);
+      if (visible) {
+        this.comboNum.textContent = String(count);
+        const rank = count >= 100 ? 'ENTFESSELT' : count >= 60 ? 'KLINGENSTURM' : count >= 35 ? 'WÜTEND' : count >= 15 ? 'STARK' : '';
+        this.comboRank.textContent = rank;
+        this.comboEl.dataset.tier = count >= 60 ? '3' : count >= 35 ? '2' : count >= 15 ? '1' : '0';
+        if (rose) {
+          this.comboNum.classList.remove('bump');
+          void this.comboNum.offsetWidth;
+          this.comboNum.classList.add('bump');
+        }
+      }
+    }
+    if (visible) this.comboBar.style.transform = `scaleX(${Math.max(0, Math.min(1, timeFrac)).toFixed(3)})`;
+  }
+
+  banner(big: string, small = ''): void {
+    this.bannerEl.querySelector('.big')!.textContent = big;
+    this.bannerEl.querySelector('.small')!.textContent = small;
+    this.bannerEl.classList.remove('show');
+    void this.bannerEl.offsetWidth;
+    this.bannerEl.classList.add('show');
+    if (this.bannerTimer) window.clearTimeout(this.bannerTimer);
+    this.bannerTimer = window.setTimeout(() => this.bannerEl.classList.remove('show'), 1200);
+  }
+
   // ------------------------------------------------------------- Screens
   showHud(visible: boolean): void {
     this.hud.classList.toggle('visible', visible);
@@ -336,6 +488,7 @@ export class UI {
       <div class="result"><div class="v">${formatTime(time)}</div><div class="k">Zeit</div></div>
     `;
     this.deadScreen.classList.remove('hidden');
+    this.guard(this.deadScreen, 800);
   }
 
   showLevelUp(level: number, cards: Upgrade[], currentStacks: Record<string, number>, onPick: (u: Upgrade) => void): void {
@@ -355,13 +508,17 @@ export class UI {
         <span class="tag">${RARITY_LABEL[u.rarity]} · ${stacks + 1} / ${u.max > 100 ? '∞' : u.max}</span>
       `;
       el.addEventListener('click', () => {
+        if (!this.canClick()) return;
         const handler = this.pickHandler;
         this.pickHandler = null;
         handler?.(u);
       });
       this.luCards.appendChild(el);
     });
+    // die "STUFE n"-Einblendung darf nicht hinter den Karten weiterlaufen
+    this.bannerEl.classList.remove('show');
     this.levelupScreen.classList.remove('hidden');
+    this.guard(this.levelupScreen, 650);
   }
 
   // ------------------------------------------------------- Waffenauswahl
@@ -392,13 +549,16 @@ export class UI {
         <div class="wstats">${weaponStats(w)}</div>
         <span class="tag">${RARITY_LABEL[w.rarity]}</span>
       `;
-      el.addEventListener('click', () => this.chooseWeapon(w));
+      el.addEventListener('click', () => {
+        if (this.canClick()) this.chooseWeapon(w);
+      });
       this.wpCards.appendChild(el);
     });
     void meleeIdx;
     void rangedIdx;
     this.showWpCards();
     this.weaponScreen.classList.remove('hidden');
+    this.guard(this.weaponScreen, 650);
   }
 
   private showWpCards(): void {
@@ -420,12 +580,18 @@ export class UI {
       const el = document.createElement('div');
       el.className = `wp-slot ${old.cat}${allowed ? '' : ' locked'}`;
       el.innerHTML = `<span class="k">${i === 9 ? 0 : i + 1}</span><span class="i">${old.icon}</span><span class="n">${old.name}</span>`;
-      if (allowed) el.addEventListener('click', () => this.pickReplace(i));
+      if (allowed) {
+        el.addEventListener('click', () => {
+          if (this.canClick()) this.pickReplace(i);
+        });
+      }
       else el.title = 'Letzte Waffe dieser Art – kann nicht ersetzt werden';
       this.wpSlots.appendChild(el);
     });
     this.wpCards.classList.add('hidden');
     this.wpReplace.classList.remove('hidden');
+    // Doppelklick auf die Karte darf nicht gleich einen Platz ersetzen
+    this.guard(this.weaponScreen, 300);
   }
 
   private pickReplace(i: number): void {
@@ -549,10 +715,11 @@ export class UI {
     this.dashKey.classList.toggle('ready', ready);
   }
 
-  setCharge(kind: 'none' | 'sword' | 'bow', ratio: number): void {
+  setCharge(kind: 'none' | 'sword' | 'bow', ratio: number, ready = true): void {
     const p = Math.max(0, Math.min(1, ratio));
     this.crosshair.classList.toggle('charging', kind !== 'none' && p > 0.01);
     this.crosshair.classList.toggle('bow', kind === 'bow');
+    this.crosshair.classList.toggle('ready', kind === 'bow' && ready);
     if (kind !== 'none') this.crosshair.style.setProperty('--p', p.toFixed(3));
     this.swordMeter.style.width = kind === 'sword' ? `${p * 100}%` : '0%';
     this.bowMeter.style.width = kind === 'bow' ? `${p * 100}%` : '0%';
@@ -621,11 +788,12 @@ export class UI {
     }
     slot.active = true;
     slot.pos.copy(pos);
-    slot.maxLife = kind === 'crit' ? 0.95 : kind === 'player' ? 0.9 : 0.75;
+    slot.maxLife = kind === 'crit' ? 0.95 : kind === 'player' ? 0.9 : 0.72;
     slot.life = slot.maxLife;
-    slot.vy = kind === 'crit' ? 2.4 : 1.8;
-    slot.offsetX = (Math.random() - 0.5) * 44;
-    slot.scale = kind === 'crit' ? 1.45 : kind === 'player' ? 1.25 : 1;
+    slot.vy = kind === 'crit' ? 3.4 : 2.6;
+    slot.vx = (Math.random() - 0.5) * 90;
+    slot.offsetX = (Math.random() - 0.5) * 36;
+    slot.scale = kind === 'crit' ? 1.35 : kind === 'player' ? 1.2 : 1;
     slot.el.textContent = text;
     slot.el.className = `dmg${kind === 'normal' ? '' : ' ' + kind}`;
     slot.el.style.display = 'block';
@@ -644,7 +812,9 @@ export class UI {
         continue;
       }
       d.pos.y += d.vy * dt;
-      d.vy *= Math.exp(-2.2 * dt);
+      d.vy *= Math.exp(-4.5 * dt);
+      d.offsetX += d.vx * dt;
+      d.vx *= Math.exp(-4 * dt);
       const k = d.life / d.maxLife;
       this.camVec.copy(d.pos).project(camera);
       if (this.camVec.z > 1 || this.camVec.z < -1) {
@@ -653,14 +823,32 @@ export class UI {
       }
       const sx = (this.camVec.x * 0.5 + 0.5) * w + d.offsetX;
       const sy = (-this.camVec.y * 0.5 + 0.5) * h;
-      const grow = 1 + (1 - k) * 0.15;
-      const scale = d.scale * grow;
+      // aufploppen: kurz übergroß, dann einrasten
+      const age = d.maxLife - d.life;
+      const pop = age < 0.14 ? 1 + 0.9 * Math.pow(1 - age / 0.14, 2) : 1;
+      const scale = d.scale * pop * (k < 0.35 ? 0.82 + k * 0.51 : 1);
       const opacity = k < 0.35 ? k / 0.35 : 1;
       d.el.style.left = `${sx.toFixed(1)}px`;
       d.el.style.top = `${sy.toFixed(1)}px`;
       d.el.style.opacity = opacity.toFixed(2);
       d.el.style.transform = `translate(-50%, -50%) scale(${scale.toFixed(2)})`;
     }
+  }
+}
+
+function readSetting(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null; // z. B. in Sandbox-Iframes gesperrt
+  }
+}
+
+function writeSetting(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    /* Einstellung gilt dann nur für diese Sitzung */
   }
 }
 

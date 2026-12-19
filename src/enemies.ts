@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getDifficulty } from './difficulty';
 import type { Game } from './game';
 import { clamp, damp, easeOutCubic, lerp, TAU } from './math';
 import { createEnemyModel, gibMaterials } from './enemyModels';
@@ -157,9 +158,10 @@ export class Enemy {
     const hpScale = 1 + (wave - 1) * 0.17 + Math.pow(wave, 1.75) * 0.012;
     const dmgScale = 1 + (wave - 1) * 0.075;
     const spdScale = 1 + Math.min(0.42, wave * 0.017);
-    this.maxHp = Math.round(this.cfg.hp * hpScale);
+    const diff = getDifficulty();
+    this.maxHp = Math.round(this.cfg.hp * hpScale * diff.hp);
     this.hp = this.maxHp;
-    this.damage = this.cfg.damage * dmgScale;
+    this.damage = this.cfg.damage * dmgScale * diff.dmg;
     this.speed = this.cfg.speed * spdScale;
     this.radius = this.cfg.radius;
     this.height = this.cfg.height;

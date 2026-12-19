@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import type { Rarity, Upgrade } from './upgrades';
+import { romanRank, type SuperDef, type SuperKind } from './supers';
 import { weaponById, type WeaponDef } from './weapons';
 import { clamp, formatTime } from './math';
+import { DIFFICULTIES, getDifficulty, setDifficulty, type Difficulty } from './difficulty';
 
-type DmgKind = 'normal' | 'crit' | 'heal' | 'arrow' | 'player' | 'dot';
+type DmgKind = 'normal' | 'crit' | 'heal' | 'arrow' | 'player' | 'dot' | 'super';
 
 interface DmgText {
   el: HTMLDivElement;
@@ -59,6 +61,11 @@ export class UI {
   private luLevel!: HTMLSpanElement;
   private luCards!: HTMLDivElement;
   private deadStats!: HTMLDivElement;
+  private diffCards!: HTMLDivElement;
+  private diffFlavor!: HTMLDivElement;
+  private diffFx = 0;
+  /** Schwierigkeit gewechselt (für Sound) */
+  onDifficulty: ((d: Difficulty) => void) | null = null;
 
   private hotbar!: HTMLDivElement;
   private toast!: HTMLDivElement;
@@ -69,6 +76,16 @@ export class UI {
   private abRangedName!: HTMLDivElement;
   private abRangedDesc!: HTMLDivElement;
   private weaponScreen!: HTMLDivElement;
+  private superScreen!: HTMLDivElement;
+  private superCards!: HTMLDivElement;
+  private superSub!: HTMLDivElement;
+  private superData: SuperDef[] = [];
+  private superHandler: ((d: SuperDef) => void) | null = null;
+  private superOrb!: HTMLDivElement;
+  private cutin!: HTMLDivElement;
+  private slashLayer!: HTMLDivElement;
+  private lastSuper = '';
+  private cutinTimer = 0;
   private wpSub!: HTMLDivElement;
   private wpCards!: HTMLDivElement;
   private wpReplace!: HTMLDivElement;
@@ -152,12 +169,13 @@ export class UI {
         <div class="top-right panel">
           <div class="stat-row"><span>Kills</span><b class="gold" id="hud-kills">0</b></div>
           <div class="stat-row"><span>Zeit</span><b id="hud-time">0:00</b></div>
+          <div class="stat-row diff-row" id="hud-diff"></div>
         </div>
 
         <div class="hints">
           <div><b>WASD</b> Bewegen &nbsp;·&nbsp; <b>Shift</b> Sprint</div>
           <div><b>LMB</b> Nahkampf &nbsp;·&nbsp; <b>RMB</b> Fernkampf &nbsp;·&nbsp; halten = Spezial</div>
-          <div><b>1–0</b> Waffe wechseln</div>
+          <div><b>1–0</b> Waffe wechseln &nbsp;·&nbsp; <b>Q</b> Superattacke</div>
           <div><b>Esc</b> Pause &nbsp;·&nbsp; <b>M</b> Ton</div>
         </div>
 
@@ -195,20 +213,36 @@ export class UI {
           <div class="combo-time"><div id="combo-bar"></div></div>
         </div>
         <div class="banner" id="banner"><div class="big"></div><div class="small"></div></div>
+
+        <div class="super-orb locked" id="super-orb">
+          <svg viewBox="0 0 100 100" class="sring"><circle class="track" cx="50" cy="50" r="44"/><circle class="fill" cx="50" cy="50" r="44"/></svg>
+          <div class="sico">✦</div>
+          <div class="skey">Q</div>
+          <div class="slbl"><b>Superattacke</b><span>ab Stufe 10</span></div>
+        </div>
       </div>
+
+      <div class="super-cutin" id="super-cutin"></div>
+      <div class="super-slashes" id="super-slashes"></div>
 
       <div class="screen" id="screen-start">
         <h1 class="title">Klingensturm</h1>
         <p class="subtitle">Horden des Zwielichts</p>
         <div class="ornament"><span>3D Horden-Survivor</span></div>
-        <button class="btn" id="btn-play">Spiel starten</button>
+        <div class="diff-pick" id="diff-pick">
+          <div class="diff-head"><span>Schwierigkeit</span><em><kbd>←</kbd><kbd>→</kbd> oder <kbd>1</kbd>–<kbd>5</kbd> · <kbd>Enter</kbd> startet</em></div>
+          <div class="diff-cards" id="diff-cards"></div>
+          <div class="diff-flavor" id="diff-flavor"></div>
+        </div>
+        <button class="btn" id="btn-play"><span>Spiel starten</span><small id="play-diff"></small></button>
         <div class="controls">
           <div class="ctrl"><span class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span class="what">Bewegen</span></div>
           <div class="ctrl"><span class="keys"><kbd>Maus</kbd></span><span class="what">Umsehen &amp; Zielen</span></div>
-          <div class="ctrl"><span class="keys"><kbd>Linksklick</kbd></span><span class="what">Nahkampfwaffe<br>Halten: Spezialangriff</span></div>
-          <div class="ctrl"><span class="keys"><kbd>Rechtsklick</kbd></span><span class="what">Fernkampfwaffe<br>Halten: aufladen</span></div>
-          <div class="ctrl"><span class="keys"><kbd>Shift</kbd><kbd>Leertaste</kbd></span><span class="what">Ausweichen · im letzten Moment: Zeitlupe</span></div>
+          <div class="ctrl"><span class="keys"><kbd>Linksklick</kbd></span><span class="what">Nahkampfwaffe<i class="br"></i>Halten: Spezialangriff</span></div>
+          <div class="ctrl"><span class="keys"><kbd>Rechtsklick</kbd></span><span class="what">Fernkampfwaffe<i class="br"></i>Halten: aufladen</span></div>
+          <div class="ctrl"><span class="keys"><kbd>Shift</kbd><kbd>Leertaste</kbd></span><span class="what">Ausweichen<i class="br"></i>im letzten Moment: Zeitlupe</span></div>
           <div class="ctrl"><span class="keys"><kbd>1</kbd><kbd>…</kbd><kbd>0</kbd></span><span class="what">Waffe wechseln</span></div>
+          <div class="ctrl"><span class="keys"><kbd>Q</kbd></span><span class="what">Superattacke<i class="br"></i>ab Stufe 10, lädt durch Kills</span></div>
           <div class="ctrl"><span class="keys"><kbd>Esc</kbd></span><span class="what">Pause</span></div>
         </div>
         <div class="footnote">Überlebe endlose Wellen · Sammle Erfahrung · Wähle Upgrades<br>Alle 3 Wellen eine neue Waffe · Alle 5 Wellen wartet ein Boss</div>
@@ -218,6 +252,7 @@ export class UI {
         <div class="subtitle">Pausiert</div>
         <h1 class="title" style="font-size: clamp(38px, 5vw, 64px); margin-top: 14px">Klingensturm</h1>
         <div class="ornament"><span>Die Horde wartet</span></div>
+        <div class="diff-badge" id="pause-diff"></div>
         <button class="btn" id="btn-resume">Weiterspielen</button>
         <button class="btn ghost opt" id="btn-shake"></button>
         <div class="pause-note">Klicke, um die Maus wieder zu sperren</div>
@@ -241,9 +276,17 @@ export class UI {
         <button class="btn ghost wp-skip" id="wp-skip">Überspringen</button>
       </div>
 
+      <div class="screen hidden super-screen" id="screen-super">
+        <h1 class="levelup-title super-title">Superattacke</h1>
+        <div class="levelup-sub" id="su-sub">Wähle deine ultimative Kraft</div>
+        <div class="cards" id="su-cards"></div>
+        <div class="su-hint">Lädt sich durch Kills auf · auslösen mit <kbd>Q</kbd></div>
+      </div>
+
       <div class="screen hidden" id="screen-dead">
         <h1 class="dead-title">Du bist gefallen</h1>
         <div class="dead-sub">Die Horde hat gesiegt – noch</div>
+        <div class="diff-badge" id="dead-diff"></div>
         <div class="result-grid" id="dead-stats"></div>
         <button class="btn" id="btn-restart">Nochmal versuchen</button>
       </div>
@@ -294,6 +337,12 @@ export class UI {
     this.abRangedName = $('ab-ranged-name');
     this.abRangedDesc = $('ab-ranged-desc');
     this.weaponScreen = $('screen-weapon');
+    this.superScreen = $('screen-super');
+    this.superCards = $('su-cards');
+    this.superSub = $('su-sub');
+    this.superOrb = $('super-orb');
+    this.cutin = $('super-cutin');
+    this.slashLayer = $('super-slashes');
     this.wpSub = $('wp-sub');
     this.wpCards = $('wp-cards');
     this.wpReplace = $('wp-replace');
@@ -321,6 +370,18 @@ export class UI {
     });
 
     $('btn-play').addEventListener('click', () => this.onStart?.());
+    this.diffCards = $('diff-cards');
+    this.diffFlavor = $('diff-flavor');
+    this.buildDifficulty();
+    window.addEventListener('keydown', (e) => {
+      if (this.startScreen.classList.contains('hidden') || e.repeat) return;
+      const idx = DIFFICULTIES.indexOf(getDifficulty());
+      const m = /^(?:Digit|Numpad)([1-5])$/.exec(e.code);
+      if (m) this.pickDifficulty(DIFFICULTIES[Number(m[1]) - 1]);
+      else if (e.code === 'ArrowLeft' || e.code === 'KeyA') this.pickDifficulty(DIFFICULTIES[Math.max(0, idx - 1)]);
+      else if (e.code === 'ArrowRight' || e.code === 'KeyD') this.pickDifficulty(DIFFICULTIES[Math.min(DIFFICULTIES.length - 1, idx + 1)]);
+      else if (e.code === 'Enter' || e.code === 'NumpadEnter') this.onStart?.();
+    });
     // Klick irgendwo auf den Pause-Bildschirm setzt das Spiel fort
     this.pauseScreen.addEventListener('click', () => this.onResume?.());
     $('btn-restart').addEventListener('click', () => {
@@ -360,6 +421,11 @@ export class UI {
     window.addEventListener('keydown', (e) => {
       // gehaltene Tasten und Eingaben während der Sperre wählen nichts aus
       if (e.repeat || !this.armed) return;
+      if (!this.superScreen.classList.contains('hidden')) {
+        const m = /^(?:Digit|Numpad)([1-3])$/.exec(e.code);
+        if (m && this.superData[Number(m[1]) - 1]) this.finishSuper(this.superData[Number(m[1]) - 1]);
+        return;
+      }
       if (!this.weaponScreen.classList.contains('hidden')) {
         const m = /^(?:Digit|Numpad)(\d)$/.exec(e.code);
         const replacing = !this.wpReplace.classList.contains('hidden');
@@ -470,6 +536,83 @@ export class UI {
   // ------------------------------------------------------------- Screens
   showHud(visible: boolean): void {
     this.hud.classList.toggle('visible', visible);
+  }
+
+  // ------------------------------------------------------- Schwierigkeit
+  private buildDifficulty(): void {
+    const maxHp = Math.max(...DIFFICULTIES.map((d) => d.hp));
+    const maxDmg = Math.max(...DIFFICULTIES.map((d) => d.dmg));
+    this.diffCards.innerHTML = '';
+    DIFFICULTIES.forEach((d, i) => {
+      const el = document.createElement('div');
+      el.className = `diff-card d-${d.id}`;
+      el.dataset.id = d.id;
+      el.style.setProperty('--c', d.color);
+      el.style.setProperty('--c2', d.color2);
+      const pips = Array.from({ length: 5 }, (_, k) => `<i class="${k < d.threat ? 'on' : ''}"></i>`).join('');
+      el.innerHTML = `
+        <div class="dc-num">${i + 1}</div>
+        <div class="dc-emblem">${difficultyEmblem(d)}</div>
+        <div class="dc-name">${d.name}</div>
+        <div class="dc-threat">${pips}</div>
+        <div class="dc-stats">
+          <div class="dc-stat"><span>Leben</span><div class="dc-bar"><i style="width:${(d.hp / maxHp) * 100}%"></i></div><b>${mult(d.hp)}</b></div>
+          <div class="dc-stat"><span>Schaden</span><div class="dc-bar"><i style="width:${(d.dmg / maxDmg) * 100}%"></i></div><b>${mult(d.dmg)}</b></div>
+        </div>`;
+      el.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        this.pickDifficulty(d);
+      });
+      el.addEventListener('dblclick', () => this.onStart?.());
+      this.diffCards.appendChild(el);
+    });
+    this.pickDifficulty(getDifficulty(), false);
+  }
+
+  private pickDifficulty(d: Difficulty, fx = true): void {
+    const changed = d !== getDifficulty();
+    setDifficulty(d.id);
+    for (const el of this.diffCards.children) (el as HTMLElement).classList.toggle('sel', (el as HTMLElement).dataset.id === d.id);
+    const scr = this.startScreen;
+    scr.dataset.diff = d.id;
+    scr.style.setProperty('--dc', d.color);
+    scr.style.setProperty('--dc2', d.color2);
+    this.diffFlavor.innerHTML = `<b>${d.name}</b> — ${d.flavor}`;
+    this.diffFlavor.classList.remove('in');
+    void this.diffFlavor.offsetWidth;
+    this.diffFlavor.classList.add('in');
+    const play = this.root.querySelector('#play-diff') as HTMLElement;
+    play.textContent = `${d.icon} ${d.name}`;
+    this.setDifficultyHud(d);
+    if (!fx || !changed) return;
+    // Auswahl-Effekt (Atomic Bomb lässt alles beben, Wolfram schlägt schwer auf …)
+    const card = this.diffCards.querySelector(`[data-id="${d.id}"]`) as HTMLElement;
+    card.classList.remove('pop');
+    scr.classList.remove('fx-baby', 'fx-breadstick', 'fx-normal', 'fx-wolfram', 'fx-atomic');
+    void card.offsetWidth;
+    card.classList.add('pop');
+    scr.classList.add(`fx-${d.id}`);
+    window.clearTimeout(this.diffFx);
+    this.diffFx = window.setTimeout(() => {
+      card.classList.remove('pop');
+      scr.classList.remove(`fx-${d.id}`);
+    }, 1100);
+    this.onDifficulty?.(d);
+  }
+
+  /** Anzeige der Schwierigkeit in HUD, Pause und Game Over */
+  setDifficultyHud(d: Difficulty = getDifficulty()): void {
+    const style = `--c:${d.color};--c2:${d.color2}`;
+    const hud = this.root.querySelector('#hud-diff') as HTMLElement;
+    hud.setAttribute('style', style);
+    hud.dataset.diff = d.id;
+    hud.innerHTML = `<span>Modus</span><b>${d.icon} ${d.name}</b>`;
+    for (const id of ['pause-diff', 'dead-diff']) {
+      const el = this.root.querySelector(`#${id}`) as HTMLElement;
+      el.setAttribute('style', style);
+      el.dataset.diff = d.id;
+      el.innerHTML = `<span class="bi">${d.icon}</span><span class="bn">${d.name}</span><em>Leben ${mult(d.hp)} · Schaden ${mult(d.dmg)}</em>`;
+    }
   }
 
   hideStart(): void {
@@ -609,6 +752,111 @@ export class UI {
     h?.(w, replace);
   }
 
+  // ------------------------------------------------------- Superattacken
+  showSuperPick(level: number, cards: SuperDef[], owned: SuperKind | null, rank: number, onPick: (d: SuperDef) => void): void {
+    this.superData = cards;
+    this.superHandler = onPick;
+    this.superSub.textContent = `Stufe ${level} erreicht – wähle deine ultimative Kraft`;
+    this.superCards.innerHTML = '';
+    cards.forEach((d, i) => {
+      const upgrade = d.id === owned;
+      const el = document.createElement('div');
+      el.className = `card super-card${upgrade ? ' upgrade' : ''}`;
+      el.style.setProperty('--sc', hex(d.color));
+      el.style.setProperty('--sc2', hex(d.color2));
+      el.innerHTML = `
+        <div class="num">${i + 1}</div>
+        <div class="icon">${d.icon}</div>
+        <div class="name">${d.name}</div>
+        <div class="sutitle">„${d.title}“</div>
+        <div class="desc">${d.desc}</div>
+        <span class="tag">${upgrade ? `Aufwertung auf Stufe ${romanRank(rank + 1)}` : owned ? 'Ersetzt deine Superattacke' : 'Neu'}</span>
+      `;
+      el.addEventListener('click', () => {
+        if (this.canClick()) this.finishSuper(d);
+      });
+      this.superCards.appendChild(el);
+    });
+    this.superScreen.classList.remove('hidden');
+    this.guard(this.superScreen, 750);
+  }
+
+  private finishSuper(d: SuperDef): void {
+    const h = this.superHandler;
+    this.superHandler = null;
+    h?.(d);
+  }
+
+  hideSuperPick(): void {
+    this.superScreen.classList.add('hidden');
+    this.superHandler = null;
+  }
+
+  /** Q-Kugel: Ladestand, Bereitschaft, laufende Attacke. */
+  setSuper(def: SuperDef | null, rank: number, ratio: number, ready: boolean, active: boolean, charge: number, needed: number): void {
+    const sig = `${def?.id}|${rank}|${ratio.toFixed(3)}|${ready}|${active}`;
+    if (sig === this.lastSuper) return;
+    this.lastSuper = sig;
+    const o = this.superOrb;
+    o.classList.toggle('locked', !def);
+    o.classList.toggle('ready', ready);
+    o.classList.toggle('active', active);
+    o.style.setProperty('--p', ratio.toFixed(3));
+    if (def) {
+      o.style.setProperty('--sc', hex(def.color));
+      o.style.setProperty('--sc2', hex(def.color2));
+      o.querySelector('.sico')!.textContent = def.icon;
+      o.querySelector('.slbl')!.innerHTML = `<b>${def.name} ${romanRank(rank)}</b><span>${active ? 'entfesselt!' : ready ? 'BEREIT – drücke Q' : `${charge} / ${needed} Kills`}</span>`;
+    }
+  }
+
+  superDenied(): void {
+    this.superOrb.classList.remove('deny');
+    void this.superOrb.offsetWidth;
+    this.superOrb.classList.add('deny');
+  }
+
+  /** Großes Schriftband quer über den Bildschirm. */
+  superCutin(def: SuperDef, rank: number): void {
+    const c = this.cutin;
+    c.style.setProperty('--sc', hex(def.color));
+    c.style.setProperty('--sc2', hex(def.color2));
+    c.innerHTML = `
+      <div class="band b1"></div><div class="band b2"></div>
+      <div class="speed">${'<i></i>'.repeat(14)}</div>
+      <div class="txt">
+        <div class="ico">${def.icon}</div>
+        <div class="col"><div class="nm">${def.name}${rank > 1 ? ` <em>${romanRank(rank)}</em>` : ''}</div><div class="tt">${def.title}</div></div>
+      </div>`;
+    c.querySelectorAll<HTMLElement>('.speed i').forEach((el) => {
+      el.style.top = `${10 + Math.random() * 80}%`;
+      el.style.animationDelay = `${(Math.random() * 0.25).toFixed(2)}s`;
+      el.style.width = `${20 + Math.random() * 40}%`;
+    });
+    c.classList.remove('show');
+    void c.offsetWidth;
+    c.classList.add('show');
+    window.clearTimeout(this.cutinTimer);
+    this.cutinTimer = window.setTimeout(() => c.classList.remove('show'), 1700);
+  }
+
+  /** Bildschirm wird von Schnitten durchzogen (Tausend Klingen). */
+  superSlashes(color: number): void {
+    const l = this.slashLayer;
+    l.style.setProperty('--sc', hex(color));
+    let html = '';
+    for (let i = 0; i < 16; i++) {
+      const top = 5 + Math.random() * 90;
+      const rot = (Math.random() - 0.5) * 140;
+      const delay = (Math.random() * 0.12).toFixed(3);
+      html += `<i style="top:${top}%;transform:translate(-50%,-50%) rotate(${rot}deg);animation-delay:${delay}s"></i>`;
+    }
+    l.innerHTML = html;
+    l.classList.remove('show');
+    void l.offsetWidth;
+    l.classList.add('show');
+  }
+
   hideWeaponPick(): void {
     this.weaponScreen.classList.add('hidden');
     this.wpHandler = null;
@@ -620,8 +868,9 @@ export class UI {
     if (sig === this.lastWeapons) return;
     this.lastWeapons = sig;
     let html = '';
-    for (let i = 0; i < 10; i++) {
-      const key = i === 9 ? 0 : i + 1;
+    const slots = Math.max(10, inv.length);
+    for (let i = 0; i < slots; i++) {
+      const key = i < 10 ? (i === 9 ? 0 : i + 1) : '';
       if (i < inv.length) {
         const w = weaponById(inv[i]);
         const active = i === meleeIdx || i === rangedIdx;
@@ -861,4 +1110,28 @@ function weaponStats(w: WeaponDef): string {
   const count = r.count > 1 ? ` ×${r.count}` : '';
   const speed = r.charge > 0 ? `Aufladen <b>${r.charge.toFixed(1)} s</b>` : `Feuerrate <b>${r.rate ?? 6}/s</b>`;
   return `Schaden <b>${r.dmg}${count}</b> · ${speed}`;
+}
+
+function hex(c: number): string {
+  return `#${c.toString(16).padStart(6, '0')}`;
+}
+
+function mult(v: number): string {
+  return `×${v.toFixed(2).replace(/\.?0+$/, '').replace('.', ',')}`;
+}
+
+/** Animiertes Emblem je Schwierigkeit (reines HTML/CSS) */
+function difficultyEmblem(d: Difficulty): string {
+  switch (d.id) {
+    case 'baby':
+      return `<div class="em em-baby"><span class="face">😭</span><i class="tear l"></i><i class="tear r"></i><i class="tear l t2"></i><i class="tear r t2"></i></div>`;
+    case 'breadstick':
+      return `<div class="em em-bread"><span class="loaf">🥖</span>${Array.from({ length: 6 }, (_, i) => `<i class="crumb" style="--i:${i}"></i>`).join('')}</div>`;
+    case 'normal':
+      return `<div class="em em-normal"><span class="swords">⚔️</span><i class="gleam"></i></div>`;
+    case 'wolfram':
+      return `<div class="em em-wolfram"><div class="tile"><small>74</small><b>W</b><em>183,84</em></div></div>`;
+    case 'atomic':
+      return `<div class="em em-atomic"><i class="wave"></i><i class="wave w2"></i><div class="core"><span class="tre">\u2622\uFE0E</span></div></div>`;
+  }
 }

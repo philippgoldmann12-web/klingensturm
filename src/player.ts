@@ -23,6 +23,7 @@ import {
 } from './models';
 import type { Enemy } from './enemies';
 import { makeGlowTexture } from './textures';
+import type { SuperPoseKind } from './supers';
 import { WeaponTrail } from './trail';
 import { STARTER_WEAPONS, weaponById, type HeavyKind, type MeleeStyle, type ProjKind, type WeaponDef, type WeaponModel } from './weapons';
 
@@ -114,6 +115,28 @@ function smooth(u: number): number {
   return u * u * (3 - 2 * u);
 }
 
+/** Haltungen während einer Superattacke (überblenden die normale Pose). */
+function superTarget(kind: SuperPoseKind, phase: number, aimPitch: number, base: Pose): Pose {
+  const PI = Math.PI;
+  const raise: Partial<Pose> = { ax: -3.05, ay: 0.05, az: 0.15, f: -0.05, wx: PI, wz: 0, lax: -2.55, lay: 0.25, laz: -0.35, lf: -0.4, twist: 0, lean: -0.14, hop: 0, stance: 0.45 };
+  switch (kind) {
+    case 'raise':
+      return { ...base, ...raise };
+    case 'plunge': {
+      const down: Partial<Pose> = { ax: -0.35, ay: 0, az: 0.05, f: -0.35, wx: PI + 0.12, wz: 0, lax: -0.55, lay: 0.65, laz: -0.1, lf: -0.65, twist: 0, lean: 0.58, hop: -0.26, stance: 1 };
+      return mix({ ...base, ...raise }, { ...base, ...down }, smooth(clamp((phase - 0.45) / 0.55, 0, 1)));
+    }
+    case 'iai':
+      return { ...base, ax: 0.4, ay: -0.9, az: 0.1, f: -0.4, wx: PI - 0.2, wz: 0, lax: -0.9, lay: 0.6, lf: -1.2, twist: -0.6, lean: 0.35, hop: -0.22, stance: 1 };
+    case 'slash': {
+      const sd = phase % 2 ? 1 : -1;
+      return { ...base, ax: -1.4, ay: sd * 1.6, az: 0.2, f: -0.05, wx: PI - 0.15, wz: sd * 0.4, twist: sd * 0.6, lean: 0.25, stance: 0.85 };
+    }
+    default:
+      return { ...base, ax: -1.5 - aimPitch, ay: -0.32, az: -0.1, f: -0.1, wx: PI / 2, wz: 0, lax: -1.5 - aimPitch, lay: 0.32, laz: 0.1, lf: -0.1, twist: -0.1, lean: 0.1, stance: 0.7 };
+  }
+}
+
 function mix(a: Pose, b: Pose, k: number): Pose {
   const o = { ...a };
   for (const key of Object.keys(o) as (keyof Pose)[]) o[key] = a[key] + (b[key] - a[key]) * k;
@@ -190,6 +213,12 @@ export class Player {
   pendingLevels = 0;
   upgrades: Record<string, number> = {};
   dead = false;
+  /** Haltung während einer Superattacke (null = keine) */
+  superPose: { kind: SuperPoseKind; k: number; phase: number; lift: number } | null = null;
+  /** Leuchtfarbe der Waffe während der Superattacke */
+  superGlow = 0xffffff;
+  /** Cheat: kein Schaden */
+  god = false;
 
   invuln = 0;
   dashT = 0;
@@ -644,10 +673,12 @@ export class Player {
     if (input.down('KeyA') || input.down('ArrowLeft')) ix -= 1;
     const move = this.tmpMove.set(fwdX * iz + rightX * ix, 0, fwdZ * iz + rightZ * ix);
     if (move.lengthSq() > 0) move.normalize();
+    const superLock = !!this.superPose;
+    if (superLock) move.set(0, 0, 0);
 
     // ---- Sprint / Ausweichrolle
     const dashPressed = input.pressed('Space') || input.pressed('ShiftLeft') || input.pressed('ShiftRight');
-    if (dashPressed && this.dashCdT <= 0) {
+    if (dashPressed && this.dashCdT <= 0 && !superLock) {
       if (move.lengthSq() > 0) this.dashDir.copy(move);
       else this.dashDir.copy(this.facing);
       // im letzten Moment ausgewichen?
@@ -693,19 +724,22 @@ export class Player {
     this.aimPitch = damp(this.aimPitch, Math.asin(clamp(aim.y, -1, 1)), 20, dt);
     const atk = this.atk;
     const locked = !!atk && !this.bowDrawing && atk.t < atk.dur * Math.min(0.8, atk.cancelAt);
-    const yawTarget = locked ? this.attackYaw : Math.atan2(aim.x, aim.z);
+    const castFree = this.superPose?.kind === 'cast';
+    const yawTarget = superLock && !castFree ? this.yaw : locked ? this.attackYaw : Math.atan2(aim.x, aim.z);
     this.yaw += angleDelta(this.yaw, yawTarget) * (1 - Math.exp(-(locked ? 34 : 18) * dt));
     this.group.rotation.y = this.yaw;
     this.facing.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
 
     // ---- Waffenwechsel (1–9, 0)
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 10 && !superLock; i++) {
       const key = i === 9 ? '0' : String(i + 1);
       if (input.pressed(`Digit${key}`) || input.pressed(`Numpad${key}`)) this.equip(i, game);
     }
     // ---- Nahkampf & Fernkampf
-    this.updateMelee(dt, input, game);
-    this.updateRanged(dt, input, game);
+    if (!superLock) {
+      this.updateMelee(dt, input, game);
+      this.updateRanged(dt, input, game);
+    }
     game.world.resolve(this.pos, 0.45);
     this.pos.y = game.world.heightAt(this.pos.x, this.pos.z);
 
@@ -1755,6 +1789,16 @@ export class Player {
     return best;
   }
 
+  /** Versetzt den Spieler sofort (Superattacke "Tausend Klingen"). */
+  teleport(p: THREE.Vector3, yaw: number): void {
+    this.pos.copy(p);
+    this.vel.set(0, 0, 0);
+    this.yaw = yaw;
+    this.facing.set(Math.sin(yaw), 0, Math.cos(yaw));
+    this.group.position.copy(p);
+    this.group.rotation.y = yaw;
+  }
+
   /** Bricht laufende Aufladungen ab (z. B. bei Pause oder Level-Up). */
   cancelActions(): void {
     this.cancelMelee();
@@ -1767,7 +1811,7 @@ export class Player {
 
   // ---- Schaden / Heilung / XP
   takeDamage(amount: number, game: Game, attacker?: Enemy): void {
-    if (this.dead || this.invuln > 0 || this.dashT > 0) return;
+    if (this.dead || this.invuln > 0 || this.dashT > 0 || this.god) return;
     const dmg = Math.max(1, amount * (1 - this.stats.damageReduction));
     this.hp -= dmg;
     this.invuln = 0.7;
@@ -1832,6 +1876,10 @@ export class Player {
       Object.assign(pose, res.pose);
       trailOn = res.trail && this.atk.heavy && BLADE_TRAIL.has(this.atk.kind!);
     }
+    if (this.superPose) {
+      const sp = this.superPose;
+      Object.assign(pose, mix(pose, superTarget(sp.kind, sp.phase, this.aimPitch, pose), smooth(clamp(sp.k, 0, 1))));
+    }
     // Spin-Angriffe drehen den ganzen Körper
     const a = this.atk;
     if (a && !a.heavy && a.finisher && a.style === 'sweep') {
@@ -1857,7 +1905,7 @@ export class Player {
     this.throwHolder.rotation.set(Math.PI / 2 + 0.4, 0, 0);
     this.rig.rotation.y = pose.twist + this.spinAngle;
     this.rig.rotation.x += pose.lean;
-    this.rig.position.y += pose.hop;
+    this.rig.position.y += pose.hop + (this.superPose?.lift ?? 0);
     if (pose.stance > 0.01) {
       // breiter Ausfallschritt, Knie gebeugt
       const k = Math.min(1, pose.stance);
@@ -1894,6 +1942,13 @@ export class Player {
     } else {
       (this.swordGlow.material as THREE.SpriteMaterial).opacity = 0;
       this.meleeMat.emissive.setRGB(0, 0, 0);
+    }
+    (this.swordGlow.material as THREE.SpriteMaterial).color.setHex(this.superPose ? this.superGlow : def.color);
+    if (this.superPose) {
+      this.swordGlow.visible = true;
+      this.swordGlow.scale.setScalar(2.6 + Math.sin(t * 18) * 0.4);
+      (this.swordGlow.material as THREE.SpriteMaterial).opacity = 0.75 * this.superPose.k;
+      this.meleeMat.emissive.setHex(this.superGlow).multiplyScalar(1.4 * this.superPose.k);
     }
 
     // ---- Fernkampfwaffe

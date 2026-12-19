@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { AudioSys } from './audio';
 import { CameraRig } from './camera';
+import { CheatConsole } from './cheats';
 import { Effects, type HitKind } from './effects';
 import { EnemyManager, pickEnemyType, type Enemy, type EnemyType } from './enemies';
 import { Input } from './input';
@@ -9,6 +10,7 @@ import { PickupManager } from './pickups';
 import { PostFX } from './postfx';
 import { Player } from './player';
 import { ProjectileManager } from './projectiles';
+import { rollSupers, SUPERS, SuperSystem, superById, type SuperDef } from './supers';
 import { makeGlowTexture } from './textures';
 import { TimeControl } from './time';
 import { UI } from './ui';
@@ -16,7 +18,7 @@ import { rollUpgrades, type Upgrade } from './upgrades';
 import { rollWeapons, weaponById, type OnHit, type WeaponDef } from './weapons';
 import { World } from './world';
 
-export type GameState = 'menu' | 'playing' | 'paused' | 'levelup' | 'weaponpick' | 'dead';
+export type GameState = 'menu' | 'playing' | 'paused' | 'levelup' | 'weaponpick' | 'superpick' | 'console' | 'dead';
 type WaveState = 'idle' | 'intermission' | 'spawning' | 'fighting';
 
 /** Wie sich ein Treffer anfühlt und aussieht. */
@@ -63,6 +65,9 @@ export class Game {
   readonly pickups: PickupManager;
   readonly ui: UI;
   readonly postfx: PostFX;
+  readonly supers: SuperSystem;
+  readonly cheats: CheatConsole;
+  private consolePrev: GameState | null = null;
 
   state: GameState = 'menu';
   cameraYaw = 0;
@@ -94,6 +99,8 @@ export class Game {
   private boss: Enemy | null = null;
   private bossName = '';
   private pendingWeaponPick = false;
+  private pendingSuperPick = false;
+  private superDeniedT = 0;
   /** Restzeit des Zeitlupen-Moments vor einem Auswahlfenster */
   private modalT = 0;
 
@@ -138,9 +145,45 @@ export class Game {
     this.projectiles = new ProjectileManager(this.scene, makeGlowTexture());
     this.pickups = new PickupManager(this.scene);
     this.postfx = new PostFX(this.renderer, this.scene, this.camera);
+    this.supers = new SuperSystem(this.scene);
+    this.cheats = new CheatConsole(this, {
+      open: () => this.openConsole(),
+      close: () => this.closeConsole(),
+      startWave: (n) => {
+        this.spawnQueue = [];
+        this.startWave(n);
+      },
+      spawn: (type, count) => {
+        if (type === 'boss' && !this.bossName) this.bossName = pick(BOSS_NAMES);
+        for (let i = 0; i < count; i++) this.doSpawn(type);
+      },
+      killAll: () => {
+        let n = 0;
+        for (const e of this.enemies.list) {
+          if (e.dead) continue;
+          this.damageEnemy(e, e.hp + 1e7, false, 0, 0, 0, 'super', { kind: 'magic', color: 0xffd27a, power: 0.6 });
+          n++;
+        }
+        return n;
+      },
+      grantLevels: (n) => {
+        const p = this.player;
+        for (let i = 0; i < n; i++) {
+          p.level++;
+          p.xpNext = Math.round(18 + p.level * 14 + Math.pow(p.level, 1.55) * 2.5);
+          this.levelReward(p.level);
+        }
+        p.xp = 0;
+        this.levelBurst();
+      },
+    });
 
     // ---- UI-Callbacks
     this.ui.onStart = () => this.startGame();
+    this.ui.onDifficulty = (d) => {
+      this.audio.start();
+      this.audio.difficulty(d.id);
+    };
     this.ui.onResume = () => this.resume();
     this.ui.onRestart = () => window.location.reload();
     this.ui.onShakeChange = (v) => (this.camRig.strength = v);
@@ -157,6 +200,8 @@ export class Game {
 
     window.addEventListener('resize', () => this.onResize());
     window.addEventListener('keydown', (e) => {
+      // Cheat-Kombination wird gerade gegriffen: weder Ton noch Pause umschalten
+      if (this.cheats.comboHeld()) return;
       if (e.code === 'KeyM') this.audio.toggleMute();
       if ((e.code === 'Escape' || e.code === 'KeyP') && this.state === 'playing' && !this.lockPurpose) {
         this.pause();
@@ -223,9 +268,10 @@ export class Game {
       this.beginPlay();
     } else if (purpose === 'resume') {
       this.finishResume();
-    } else if (purpose === 'continue' && (this.state === 'levelup' || this.state === 'weaponpick')) {
+    } else if (purpose === 'continue' && (this.state === 'levelup' || this.state === 'weaponpick' || this.state === 'superpick' || this.state === 'console')) {
       this.ui.hideLevelUp();
       this.ui.hideWeaponPick();
+      this.ui.hideSuperPick();
       this.state = 'playing';
     }
   }
@@ -239,6 +285,7 @@ export class Game {
 
   private beginPlay(): void {
     this.ui.hideStart();
+    this.ui.setDifficultyHud();
     this.ui.showHud(true);
     this.state = 'playing';
     this.cameraYaw = 0;
@@ -319,6 +366,8 @@ export class Game {
       size: 0.15,
       gravity: -2,
     });
+    const reached = this.player.level - this.player.pendingLevels + 1;
+    if (reached % 10 === 0) this.pendingSuperPick = true;
     this.player.pendingLevels = Math.max(0, this.player.pendingLevels - 1);
     this.ui.hideLevelUp();
     this.updateHud();
@@ -326,9 +375,130 @@ export class Game {
     this.ui.setXp(this.player.xp, this.player.xpNext, this.player.level);
     if (this.player.pendingLevels > 0) {
       this.showNextLevelUp();
+    } else if (this.pendingSuperPick) {
+      this.openSuperPick();
     } else {
       this.requestLock('continue');
     }
+  }
+
+  // --------------------------------------------------- Superattacken
+  private openSuperPick(): void {
+    this.pendingSuperPick = false;
+    const cards = rollSupers(this.supers.owned, this.supers.rank);
+    if (cards.length === 0) {
+      this.requestLock('continue');
+      return;
+    }
+    this.state = 'superpick';
+    this.audio.superReady();
+    this.ui.showSuperPick(this.player.level, cards, this.supers.owned, this.supers.rank, (d) => this.pickSuper(d));
+  }
+
+  private pickSuper(def: SuperDef): void {
+    if (this.state !== 'superpick' || this.lockPurpose) return;
+    this.supers.choose(def.id);
+    this.audio.uiClick();
+    const p = this.player.pos;
+    this.effects.beam(p, def.color, 1, 12, 1.1);
+    this.effects.ring(p, def.color, 0.5, 6, 0.8, 1, true);
+    this.effects.embers(p, def.color, 40, 1.4, 4.5);
+    this.ui.hideSuperPick();
+    this.requestLock('continue');
+  }
+
+  private trySuper(): void {
+    if (this.supers.active) return;
+    if (!this.supers.owned) {
+      if (this.superDeniedT <= 0) this.ui.banner('KEINE SUPERATTACKE', 'Ab Stufe 10 wählbar');
+      this.superDeniedT = 2;
+      return;
+    }
+    if (!this.supers.ready) {
+      this.ui.superDenied();
+      return;
+    }
+    this.player.superGlow = superById(this.supers.owned).color;
+    this.supers.activate(this);
+  }
+
+  // --------------------------------------------------- Cheat-Konsole
+  private openConsole(): boolean {
+    if (this.state === 'playing') {
+      this.consolePrev = 'playing';
+      this.state = 'console';
+      this.player.cancelActions();
+      this.ui.setCharge('none', 0);
+      this.input.unlock();
+      return true;
+    }
+    if (this.state === 'paused') {
+      this.consolePrev = 'paused';
+      this.ui.showPause(false);
+      this.state = 'console';
+      return true;
+    }
+    // Kartenauswahl offen: Karten bleiben sichtbar, sind aber gesperrt, bis die Konsole zu ist
+    if (this.state === 'levelup' || this.state === 'weaponpick' || this.state === 'superpick') {
+      this.consolePrev = this.state;
+      this.state = 'console';
+      return true;
+    }
+    // Startmenü: Spiel direkt beginnen und Konsole darüber öffnen
+    if (this.state === 'menu' && !this.lockPurpose) {
+      this.audio.start();
+      this.beginPlay();
+      this.consolePrev = 'playing';
+      this.state = 'console';
+      return true;
+    }
+    return false;
+  }
+
+  private closeConsole(): void {
+    if (this.state !== 'console') return;
+    this.updateHud();
+    if (this.consolePrev === 'paused') {
+      this.state = 'paused';
+      this.ui.showPause(true);
+    } else if (this.consolePrev === 'levelup' || this.consolePrev === 'weaponpick' || this.consolePrev === 'superpick') {
+      this.state = this.consolePrev;
+    } else if (this.input.allowUnlocked) {
+      this.audio.start();
+      this.requestLock('continue');
+    } else {
+      // Esc zählt im Browser nicht als Nutzeraktion – Pointer Lock ginge hier schief.
+      // Also über das Pausenmenü: ein Klick auf „Weiter“ fängt die Maus sauber wieder ein.
+      this.state = 'paused';
+      this.ui.showPause(true);
+    }
+    this.consolePrev = null;
+  }
+
+  /** Belohnung einer Stufe ohne Kartenauswahl (Cheats): zufällige Verbesserung, alle 10 eine Superattacke. */
+  private levelReward(level: number): void {
+    const u = rollUpgrades(this.player, 1)[0];
+    if (u) {
+      this.player.upgrades[u.id] = (this.player.upgrades[u.id] ?? 0) + 1;
+      u.apply(this.player);
+    }
+    if (level % 10 === 0) {
+      const s = this.supers;
+      if (s.owned && s.rank < 3) s.choose(s.owned);
+      else if (!s.owned) s.choose(pick(SUPERS).id);
+    }
+  }
+
+  private levelBurst(): void {
+    const p = this.player.pos;
+    this.effects.beam(p, 0xffc860, 0.8, 6.5, 0.9);
+    this.effects.ring(p, 0xffe2a0, 0.4, 5.5, 0.7, 0.95, true);
+    this.ui.banner(`STUFE ${this.player.level}`, 'Aufgestiegen');
+  }
+
+  /** Zeitlupe von außen (Superattacken). */
+  slowMo(dur: number, enemyScale: number, playerScale = enemyScale): void {
+    this.timeCtl.slowMo(dur, enemyScale, playerScale);
   }
 
   // ------------------------------------------------------ Waffenauswahl
@@ -532,7 +702,7 @@ export class Game {
     dirX: number,
     dirZ: number,
     knockback: number,
-    source: 'sword' | 'bow' | 'dot',
+    source: 'sword' | 'bow' | 'dot' | 'super',
     opts: HitOpts = {},
   ): void {
     if (e.dead) return;
@@ -555,7 +725,7 @@ export class Game {
     }
     e.takeDamage(amount, dirX, dirZ, knockback, this, !dot, { heavy: opts.heavy, launch: opts.launch, crit });
     const top = new THREE.Vector3(e.pos.x, e.pos.y + e.height + 0.25, e.pos.z);
-    this.ui.spawnDamageText(top, String(Math.max(1, Math.round(amount))), crit ? 'crit' : dot ? 'dot' : source === 'bow' ? 'arrow' : 'normal');
+    this.ui.spawnDamageText(top, String(Math.max(1, Math.round(amount))), source === 'super' ? 'super' : crit ? 'crit' : dot ? 'dot' : source === 'bow' ? 'arrow' : 'normal');
     if (dot) return;
     this.combo++;
     this.comboT = COMBO_WINDOW;
@@ -567,6 +737,7 @@ export class Game {
 
   onEnemyKilled(e: Enemy): void {
     this.kills++;
+    this.supers.onKill(this, e);
     const isBoss = e.type === 'boss';
     if (isBoss) {
       this.boss = null;
@@ -701,7 +872,7 @@ export class Game {
     }
 
     const p = this.player.pos;
-    const aiming = this.player.bowDrawing && !this.player.dead;
+    const aiming = (this.player.bowDrawing && !this.player.dead) || this.supers.shoulder;
     this.aimBlend = damp(this.aimBlend, aiming ? 1 : 0, aiming ? 9 : 6, dt);
     const ab = this.aimBlend;
 
@@ -728,7 +899,7 @@ export class Game {
     const pivotX = this.camTarget.x + rightX * shoulder;
     const pivotZ = this.camTarget.z + rightZ * shoulder;
     const pivotY = this.camTarget.y;
-    let dist = THREE.MathUtils.lerp(this.cameraDist, 3.4, ab);
+    let dist = THREE.MathUtils.lerp(this.cameraDist + this.supers.zoom, 3.4, ab);
 
     // Kamera rückt an den Spieler heran, statt in den Boden zu tauchen
     for (let i = 0; i < 3; i++) {
@@ -830,6 +1001,7 @@ export class Game {
     this.ui.setCharge(kind, ratio, kind === 'bow' && p.rangedReady);
     this.ui.setDashReady(p.dashCdT <= 0);
     this.ui.setWeapons(p.inventory, p.meleeIdx, p.rangedIdx);
+    this.ui.setSuper(this.supers.owned ? superById(this.supers.owned) : null, this.supers.rank, this.supers.ratio, this.supers.ready, this.supers.active, this.supers.charge, this.supers.needed);
     if (this.boss && !this.boss.dead) {
       this.ui.setBossHp(this.boss.hp / this.boss.maxHp, this.boss.hp, this.boss.maxHp);
     }
@@ -872,7 +1044,18 @@ export class Game {
         this.updateCamera(dt, false);
         this.updateAimDir();
 
+        this.superDeniedT -= dt;
+        this.cheats.update(dt);
+        // Cheat "Auto-Aufstieg": Stufen ohne Kartenfenster einlösen
+        if (this.cheats.autoLevel && this.player.pendingLevels > 0) {
+          const top = this.player.level;
+          for (let l = top - this.player.pendingLevels + 1; l <= top; l++) this.levelReward(l);
+          this.player.pendingLevels = 0;
+          this.levelBurst();
+        }
+        if (this.input.pressed('KeyQ')) this.trySuper();
         this.player.update(t.player, this.input, this);
+        this.supers.update(dt, this);
         this.enemies.update(t.world, this, dt);
         this.projectiles.update(t.world, this);
         this.pickups.update(t.world, this);
@@ -896,7 +1079,9 @@ export class Game {
         this.world.update(t.world, this.player.pos, this.camera.position);
         this.ui.updateDamage(dt, this.camera);
 
-        if (this.modalT > 0) {
+        if (this.supers.active) {
+          // Auswahlfenster warten, bis die Superattacke vorbei ist
+        } else if (this.modalT > 0) {
           this.modalT -= dt;
           if (this.modalT <= 0) {
             if (this.player.pendingLevels > 0) this.openLevelUp();
@@ -909,6 +1094,8 @@ export class Game {
       }
       case 'levelup':
       case 'weaponpick':
+      case 'superpick':
+      case 'console':
       case 'paused': {
         // eingefroren – nur Kamera/Himmel aktuell halten
         this.updateCamera(0, false);

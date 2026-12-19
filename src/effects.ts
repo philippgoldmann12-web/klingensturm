@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { TAU, clamp, easeOutCubic } from './math';
 import { Debris } from './vfx/debris';
 import { Decals } from './vfx/decals';
-import { ParticleLayer, PType } from './vfx/particles';
+import { ParticleLayer, PType, type ParticleSpec } from './vfx/particles';
 import { Shapes } from './vfx/shapes';
 import { heightAt } from './world';
 
@@ -172,6 +172,11 @@ export class Effects {
   }
 
   // ------------------------------------------------------- Partikel
+  /** Freies, leuchtendes Partikel (additiv). */
+  emit(spec: ParticleSpec): void {
+    this.add.emit(spec);
+  }
+
   burst(pos: THREE.Vector3, color: number, count: number, speed: number, opts: BurstOptions = {}): void {
     const up = opts.up ?? 0.7;
     const life = opts.life ?? 0.55;

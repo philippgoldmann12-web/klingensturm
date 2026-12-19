@@ -387,7 +387,112 @@ export class AudioSys {
     this.tone({ freq: 160, to: 70, dur: 0.16, vol: 0.06, type: 'sawtooth' });
   }
 
+  /** Auswahl der Schwierigkeit – jede Stufe klingt anders */
+  difficulty(id: string): void {
+    if (id === 'baby') {
+      // Babygeschrei "wääh" + Rassel
+      this.tone({ freq: 560, to: 880, dur: 0.22, vol: 0.07, type: 'triangle', attack: 0.03 });
+      this.tone({ freq: 880, to: 470, dur: 0.5, vol: 0.07, type: 'triangle', delay: 0.2, attack: 0.02, send: 0.3 });
+      this.tone({ freq: 1120, to: 940, dur: 0.45, vol: 0.025, type: 'sine', delay: 0.2, send: 0.3 });
+      for (let i = 0; i < 4; i++) this.noise({ dur: 0.04, vol: 0.09, freq: 5200, q: 3, type: 'bandpass', delay: 0.75 + i * 0.07 });
+    } else if (id === 'breadstick') {
+      // Knuspern
+      for (let i = 0; i < 6; i++) {
+        this.noise({ dur: 0.035 + Math.random() * 0.03, vol: 0.2, freq: 1800 + Math.random() * 2200, q: 1.4, type: 'bandpass', delay: i * 0.045 + Math.random() * 0.02 });
+      }
+      this.tone({ freq: 180, to: 90, dur: 0.12, vol: 0.12, type: 'triangle' });
+    } else if (id === 'normal') {
+      // Klinge wird gezogen
+      this.noise({ dur: 0.32, vol: 0.14, freq: 2500, peak: 7000, to: 4000, q: 2, type: 'bandpass', attack: 0.12 });
+      [1318.5, 1975.5].forEach((f, i) => this.tone({ freq: f, to: f * 0.995, dur: 0.9, vol: 0.05, delay: 0.26 + i * 0.01, send: 0.7 }));
+    } else if (id === 'wolfram') {
+      // schweres Metall schlägt auf: unharmonische Teiltöne + Wumms
+      this.tone({ freq: 70, to: 34, dur: 0.5, vol: 0.45, delay: 0.24 });
+      this.noise({ dur: 0.3, vol: 0.3, freq: 1800, to: 200, q: 0.7, delay: 0.24 });
+      [196, 517, 1043, 1688, 2493].forEach((f, i) =>
+        this.tone({ freq: f, to: f * 0.992, dur: 1.6 - i * 0.2, vol: 0.07 - i * 0.008, type: i === 0 ? 'triangle' : 'sine', delay: 0.24, send: 0.8 }),
+      );
+    } else if (id === 'atomic') {
+      // Sirene, Stille, Kernschmelze
+      this.tone({ freq: 420, to: 980, dur: 0.24, vol: 0.06, type: 'sawtooth', attack: 0.05 });
+      this.noise({ dur: 0.06, vol: 0.55, freq: 6000, type: 'highpass', delay: 0.05 });
+      this.noise({ dur: 2.2, vol: 0.7, freq: 2600, to: 40, q: 0.4, delay: 0.05, send: 0.9 });
+      this.tone({ freq: 95, to: 18, dur: 2, vol: 0.85, delay: 0.05 });
+      this.tone({ freq: 48, to: 20, dur: 2.4, vol: 0.55, type: 'triangle', delay: 0.05 });
+      this.tone({ freq: 160, to: 40, dur: 0.9, vol: 0.2, type: 'sawtooth', delay: 0.05, send: 0.6 });
+    }
+  }
+
   uiClick(): void {
     this.tone({ freq: 520, to: 700, dur: 0.06, vol: 0.05 });
+  }
+
+  // ------------------------------------------------- Superattacken
+  /** Aufgeladen: helles, aufsteigendes Signal */
+  superReady(): void {
+    [659.25, 830.6, 987.8, 1318.5].forEach((f, i) => this.tone({ freq: f, dur: 0.6, vol: 0.075, type: 'triangle', delay: i * 0.07, send: 0.7 }));
+    this.tone({ freq: 164.8, to: 329.6, dur: 0.9, vol: 0.08, type: 'sawtooth', attack: 0.2, send: 0.5 });
+    this.noise({ dur: 0.7, vol: 0.12, freq: 1200, peak: 7000, to: 3000, q: 2, type: 'bandpass', attack: 0.4, send: 0.6 });
+  }
+
+  /** Auslösen: Sog nach oben, Machtakkord, Tiefbass-Einschlag + Farbe der Attacke */
+  superActivate(kind: string): void {
+    this.noise({ dur: 0.62, vol: 0.32, freq: 250, peak: 6500, to: 5000, q: 1.4, type: 'bandpass', attack: 0.5, send: 0.4 });
+    this.tone({ freq: 40, to: 160, dur: 0.6, vol: 0.18, type: 'sawtooth', attack: 0.45 });
+    // Machtakkord (Quinte + Oktave, leicht verstimmt)
+    [110, 164.8, 220, 329.6].forEach((f, i) => {
+      this.tone({ freq: f * 0.995, dur: 1.6, vol: 0.06, type: 'sawtooth', delay: 0.55, attack: 0.02, send: 0.8 });
+      this.tone({ freq: f * 1.006, dur: 1.4, vol: 0.05, type: i % 2 ? 'square' : 'sawtooth', delay: 0.56, attack: 0.02, send: 0.8 });
+    });
+    this.tone({ freq: 62, to: 24, dur: 1.2, vol: 0.6, delay: 0.55 });
+    this.noise({ dur: 1.1, vol: 0.42, freq: 2200, to: 60, q: 0.5, delay: 0.55, send: 0.6 });
+    if (kind === 'thunder') this.thunder();
+    else if (kind === 'frost') this.frost();
+    else if (kind === 'blades') {
+      [2637, 3520, 4186].forEach((f, i) => this.tone({ freq: f, to: f * 0.98, dur: 1.2, vol: 0.05, delay: 0.05 + i * 0.02, send: 0.9 }));
+    } else if (kind === 'void') {
+      this.tone({ freq: 220, to: 30, dur: 1.4, vol: 0.16, type: 'sine', delay: 0.4, send: 0.7 });
+    } else if (kind === 'sunlance') {
+      this.tone({ freq: 220, to: 1760, dur: 0.7, vol: 0.07, type: 'triangle', attack: 0.5, send: 0.6 });
+    } else {
+      this.noise({ dur: 1.4, vol: 0.18, freq: 300, to: 80, q: 0.4, attack: 0.3, send: 0.5 });
+    }
+  }
+
+  /** Gewaltiger Einschlag */
+  superImpact(size: number): void {
+    const s = Math.max(0.6, Math.min(1.6, size / 7));
+    this.noise({ dur: 0.08, vol: 0.5 * s, freq: 4500, type: 'highpass' });
+    this.noise({ dur: 1.6 * s, vol: 0.62 * s, freq: 2400, to: 40, q: 0.4, send: 0.8 });
+    this.tone({ freq: 90, to: 20, dur: 1.4 * s, vol: 0.75 * s });
+    this.tone({ freq: 45, to: 22, dur: 1.8 * s, vol: 0.5 * s, type: 'triangle' });
+    this.tone({ freq: 130, to: 40, dur: 0.6, vol: 0.18, type: 'sawtooth', send: 0.5 });
+  }
+
+  /** Tausend Klingen: das helle "Schling" beim Entladen */
+  bladeRelease(): void {
+    for (let i = 0; i < 6; i++) {
+      this.noise({ dur: 0.18, vol: 0.22, freq: 3000, peak: 9000, to: 4000, q: 3, type: 'bandpass', delay: i * 0.03, attack: 0.02 });
+    }
+    [1760, 2349, 3136].forEach((f, i) => this.tone({ freq: f, to: f * 0.97, dur: 1.1, vol: 0.06, delay: i * 0.04, send: 0.9 }));
+  }
+
+  shatter(): void {
+    for (let i = 0; i < 8; i++) {
+      this.tone({ freq: 2200 + Math.random() * 3200, to: 1500, dur: 0.25 + Math.random() * 0.3, vol: 0.05, delay: i * 0.025, send: 0.7 });
+    }
+    this.noise({ dur: 0.7, vol: 0.32, freq: 8000, to: 1600, q: 0.8, type: 'highpass', send: 0.6 });
+  }
+
+  beamTick(): void {
+    if (!this.gate('beam', 0.09)) return;
+    this.noise({ dur: 0.16, vol: 0.16, freq: 700, peak: 1400, to: 500, q: 1.2, type: 'bandpass' });
+    this.tone({ freq: 110 * this.vary(0.03), dur: 0.15, vol: 0.12, type: 'sawtooth' });
+  }
+
+  voidPulse(): void {
+    if (!this.gate('void', 0.2)) return;
+    this.tone({ freq: 55, to: 38, dur: 0.3, vol: 0.28 });
+    this.noise({ dur: 0.3, vol: 0.12, freq: 300, to: 90, q: 2, type: 'bandpass', send: 0.5 });
   }
 }

@@ -536,6 +536,9 @@ const RIM: Record<EnemyType, [number, number]> = {
   shepherd: [0x8affe8, 0.38],
   goblin: [0xffe070, 0.32],
   wraith: [0x8affe8, 0.6],
+  // Modelle kommen aus boss/models.ts
+  spiegelbild: [0xd050ff, 0.4],
+  anker: [0x6ab8ff, 0.4],
 };
 
 function getTemplate(type: EnemyType): Template {

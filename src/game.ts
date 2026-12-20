@@ -1,9 +1,13 @@
 import * as THREE from 'three';
+import { arsenalShot } from './arsenalShots';
 import { warmupGroup } from './vfx/magic';
 import { makeCharMaterial } from './models';
 import { AudioSys } from './audio';
+import { BossDirector, type SpawnItem } from './boss/director';
+import type { AffixId } from './boss/elites';
 import { CameraRig } from './camera';
 import { CheatConsole } from './cheats';
+import { Discovery } from './discovery';
 import { Effects, type HitKind } from './effects';
 import { PlayerFooting } from './footing';
 import { EnemyManager, NEW_ENEMY_TABLE, pickEnemyType, type Enemy, type EnemyType, type SpawnOpts } from './enemies';
@@ -14,6 +18,9 @@ import { ForgeMelee } from './forgeMelee';
 import { ForgeRanged } from './forgeRanged';
 import { ForgeScreen } from './forgeScreen';
 import { dropYield, Meta, type MatId } from './meta';
+import { kitWarmup } from './heroKits';
+import { HeroScreen } from './heroScreen';
+import { HeroSystem } from './heroSystem';
 import { Harvest } from './harvest';
 import { getDifficulty } from './difficulty';
 import { clamp, damp, pick } from './math';
@@ -27,9 +34,11 @@ import { TimeControl } from './time';
 import { UI } from './ui';
 import { rollUpgrades, type Upgrade } from './upgrades';
 import { rollWeapons, WEAPONS, weaponById, type OnHit, type WeaponDef } from './weapons';
-import { World } from './world';
+import { setHeightSource, World } from './world';
+import { createRealm, RealmRuntime } from './worlds/runtime';
+import { WorldScreen } from './worlds/screen';
 
-export type GameState = 'menu' | 'playing' | 'paused' | 'levelup' | 'weaponpick' | 'superpick' | 'mining' | 'console' | 'dead';
+export type GameState = 'menu' | 'playing' | 'paused' | 'levelup' | 'weaponpick' | 'superpick' | 'relicpick' | 'mining' | 'console' | 'dead';
 type WaveState = 'idle' | 'intermission' | 'spawning' | 'fighting';
 
 /** Wie sich ein Treffer anfühlt und aussieht. */
@@ -45,6 +54,11 @@ export interface HitOpts {
   heavy?: boolean;
   /** Schaden kommt schon von der Seelenfessel – nicht erneut weiterreichen */
   bonded?: boolean;
+  /** Schaden eines Relikts: zählt nicht als eigener Treffer und löst keine Relikte aus */
+  relic?: boolean;
+  /** Schleichschaden (Auren): ohne Wucht und Taumeln */
+  soft?: boolean;
+  hideNumber?: boolean;
 }
 
 const COMBO_WINDOW = 2.8;
@@ -86,10 +100,20 @@ export class Game {
   readonly forgeMelee: ForgeMelee;
   readonly forgeRanged: ForgeRanged;
   readonly cheats: CheatConsole;
+  /** Regie über Bosse, Elite-Gegner und ihre Bodenangriffe */
+  readonly bosses: BossDirector;
   /** Dauerhafter Fortschritt: Materialien, Waffen, Stufen */
   readonly meta = new Meta();
   private readonly harvest: Harvest;
   private readonly smithy: ForgeScreen;
+  /** Relikte, Orte auf der Karte und Chronik */
+  readonly discovery: Discovery;
+  /** Gewählter Held samt Mechanik, und seine Auswahlhalle */
+  readonly hero: HeroSystem;
+  private readonly hall: HeroScreen;
+  /** Regeln und Anzeigen der gewählten Welt */
+  readonly realm: RealmRuntime;
+  private readonly worldScreen: WorldScreen;
   /** In dieser Runde gesammelt */
   private runLoot: Partial<Record<MatId, number>> = {};
   private readonly footing: PlayerFooting;
@@ -120,7 +144,7 @@ export class Game {
   runTime = 0;
   private waveState: WaveState = 'idle';
   private intermissionT = 0;
-  private spawnQueue: { type: EnemyType; t: number }[] = [];
+  private spawnQueue: SpawnItem[] = [];
   private waveClock = 0;
   private boss: Enemy | null = null;
   /** schon vorgestellte neue Gegner */
@@ -169,6 +193,9 @@ export class Game {
 
     this.input = new Input(this.renderer.domElement);
     this.ui = new UI();
+    // das Gelände der Welt muss feststehen, bevor Effekte die Bodenhöhen merken
+    const realm = createRealm();
+    if (realm) setHeightSource(realm.land.walk, realm.land.drawn);
     this.effects = new Effects(this.scene);
     this.effects.ribbons.camera = this.camera;
     this.warmup = warmupGroup();
@@ -178,7 +205,7 @@ export class Game {
     twoSided.frustumCulled = false;
     this.warmup.add(twoSided);
     this.effects.onShockwave = (p, strength, size) => this.postfx.shockwave(p, strength, size);
-    this.world = new World(this.scene);
+    this.world = new World(this.scene, realm);
     this.footing = new PlayerFooting(this.scene);
     this.player = new Player(this.scene);
     this.enemies = new EnemyManager(this.scene, this.world);
@@ -186,10 +213,16 @@ export class Game {
     this.pickups = new PickupManager(this.scene);
     this.postfx = new PostFX(this.renderer, this.scene, this.camera);
     this.supers = new SuperSystem(this.scene);
+    const pellet = arsenalShot('pellet');
+    pellet.frustumCulled = false;
+    this.warmup.add(this.supers.rites.warmup(), pellet);
+    this.effects.afterimage(pellet, 0x000000, 0.3); // Schattenecho
     this.forgeMelee = new ForgeMelee(this.scene);
     // Felszacken des Erdspalters ebenfalls vorab übersetzen
     this.warmup.add(this.forgeMelee.warmupMesh());
     this.forgeRanged = new ForgeRanged(this.scene);
+    this.bosses = new BossDirector(this);
+    this.warmup.add(this.bosses.warmup());
     this.cheats = new CheatConsole(this, {
       open: () => this.openConsole(),
       close: () => this.closeConsole(),
@@ -206,11 +239,17 @@ export class Game {
         let n = 0;
         for (const e of this.enemies.list) {
           if (e.dead) continue;
+          // die Konsole bricht auch Phasengrenzen und Schilde
+          e.hpFloor = 0;
+          e.shielded = false;
+          e.wardedBy = null;
           this.damageEnemy(e, e.hp + 1e7, false, 0, 0, 0, 'super', { kind: 'magic', color: 0xffd27a, power: 0.6 });
           n++;
         }
         return n;
       },
+      boss: (id) => this.bosses.cheatBoss(id),
+      elite: (ids, type) => this.bosses.cheatElite(ids, type),
       grantLevels: (n) => {
         const p = this.player;
         for (let i = 0; i < n; i++) {
@@ -227,9 +266,25 @@ export class Game {
     this.warmup.add(this.harvest.warmup());
     this.player.levelMult = (id) => this.meta.damageMult(id);
     this.smithy = new ForgeScreen(this.meta, this.audio, () => this.closeSmithy());
+    this.discovery = new Discovery(this);
+    this.warmup.add(this.discovery.warmup());
+    this.hero = new HeroSystem(this);
+    this.warmup.add(kitWarmup());
+    this.hall = new HeroScreen(this, this.hero, () => this.closeHall());
+    this.hall.prewarm(this.renderer);
+
+    this.realm = new RealmRuntime(this, realm);
+    this.warmup.add(this.realm.warmup());
+
+    this.worldScreen = new WorldScreen(this.audio, () => this.ui.showStart());
 
     // ---- UI-Callbacks
     this.ui.onForge = () => this.openSmithy();
+    this.ui.onHeroes = () => this.openHall();
+    this.ui.onChronicle = () => {
+      if (this.menuFree) this.discovery.openChronicle();
+    };
+    this.ui.onWorlds = () => this.openWorlds();
     this.ui.onRestartForge = () => {
       try {
         window.sessionStorage.setItem(FORGE_FLAG, '1');
@@ -273,6 +328,7 @@ export class Game {
 
     this.applyLoadout();
     this.ui.setForgeHint(this.meta.hasAction());
+    this.updateHeroHint();
     try {
       if (window.sessionStorage.getItem(FORGE_FLAG)) {
         window.sessionStorage.removeItem(FORGE_FLAG);
@@ -290,11 +346,88 @@ export class Game {
   /** Startwaffen und ihre Mutationen aus der Schmiede übernehmen. */
   private applyLoadout(): void {
     this.player.forge.load(WEAPONS.filter((w) => this.meta.isUnlocked(w.id)).map((w) => [w.id, this.meta.mods(w.id)]));
-    this.player.resetLoadout(this.meta.melee, this.meta.ranged);
+    const w = this.hero.loadout();
+    this.player.resetLoadout(w.melee, w.ranged);
+  }
+
+  private openHall(): void {
+    if (!this.menuFree) return;
+    this.audio.start();
+    this.audio.uiClick();
+    this.ui.hideStart();
+    this.hall.open();
+  }
+
+  private closeHall(): void {
+    this.hero.apply();
+    this.applyLoadout();
+    this.updateHeroHint();
+    this.ui.setForgeHint(this.meta.hasAction());
+    this.ui.showStart();
+  }
+
+  private updateHeroHint(): void {
+    this.ui.setHeroHint(this.hero.store.hasNews(this.meta), this.hero.def.name);
+  }
+
+  get relics() {
+    return this.discovery.relics;
+  }
+
+  get chronicle() {
+    return this.discovery.chronicle;
+  }
+
+  get landmarks() {
+    return this.discovery.landmarks;
+  }
+
+  get currentCombo(): number {
+    return this.combo;
+  }
+
+  /** Vorkommen auf der Karte (damit Orte Abstand halten) */
+  get harvestNodes() {
+    return this.harvest.nodes;
+  }
+
+  /** Reliktfenster: Das Spiel hält an. Liefert die Rückkehr ins Spiel. */
+  enterRelicModal(): (viaEscape: boolean) => void {
+    this.state = 'relicpick';
+    this.player.cancelActions();
+    this.ui.setCharge('none', 0);
+    this.input.unlock();
+    return (viaEscape) => {
+      if (this.state !== 'relicpick') return;
+      // die Wahl-Taste darf nicht ins Spiel durchschlagen
+      this.input.endFrame();
+      this.player.invuln = Math.max(this.player.invuln, 1);
+      this.updateHud();
+      if (viaEscape && !this.input.allowUnlocked) {
+        // Esc zählt nicht als Nutzeraktion – über das Pausenmenü zurück
+        this.state = 'paused';
+        this.ui.showPause(true);
+      } else {
+        this.requestLock('continue');
+      }
+    };
+  }
+
+  /** Hauptmenü ohne offenen Unterbildschirm – nur dann darf sich ein neuer öffnen. */
+  private get menuFree(): boolean {
+    return this.state === 'menu' && !this.lockPurpose && !this.smithy.isOpen && !this.discovery.isOpen && !this.hall.isOpen && !this.worldScreen.isOpen;
+  }
+
+  private openWorlds(): void {
+    if (!this.menuFree) return;
+    this.audio.start();
+    this.audio.uiClick();
+    this.ui.hideStart();
+    this.worldScreen.open();
   }
 
   private openSmithy(): void {
-    if (this.state !== 'menu' || this.lockPurpose || this.smithy.isOpen) return;
+    if (!this.menuFree) return;
     this.audio.start();
     this.audio.uiClick();
     this.ui.hideStart();
@@ -304,6 +437,7 @@ export class Game {
   private closeSmithy(): void {
     this.applyLoadout();
     this.ui.setForgeHint(this.meta.hasAction());
+    this.updateHeroHint();
     this.ui.showStart();
   }
 
@@ -444,7 +578,7 @@ export class Game {
       this.beginPlay();
     } else if (purpose === 'resume') {
       this.finishResume();
-    } else if (purpose === 'continue' && (this.state === 'levelup' || this.state === 'weaponpick' || this.state === 'superpick' || this.state === 'mining' || this.state === 'console')) {
+    } else if (purpose === 'continue' && (this.state === 'levelup' || this.state === 'weaponpick' || this.state === 'superpick' || this.state === 'relicpick' || this.state === 'mining' || this.state === 'console')) {
       this.ui.hideLevelUp();
       this.ui.hideWeaponPick();
       this.ui.hideSuperPick();
@@ -453,7 +587,7 @@ export class Game {
   }
 
   private startGame(): void {
-    if (this.state !== 'menu' || this.lockPurpose || this.smithy.isOpen) return;
+    if (!this.menuFree) return;
     this.audio.start();
     this.audio.uiClick();
     this.requestLock('start');
@@ -461,6 +595,7 @@ export class Game {
 
   private beginPlay(): void {
     this.applyLoadout();
+    this.hero.beginRun();
     this.runLoot = {};
     this.ui.setLoot(this.runLoot);
     this.ui.hideStart();
@@ -471,6 +606,7 @@ export class Game {
     this.cameraYaw = 0;
     this.cameraPitch = 0.3;
     this.camTarget.set(this.player.pos.x, this.player.pos.y + 2, this.player.pos.z);
+    this.discovery.onRunStart();
     this.startWave(1);
   }
 
@@ -599,7 +735,7 @@ export class Game {
       return;
     }
     this.player.superGlow = superById(this.supers.owned).color;
-    this.supers.activate(this);
+    if (this.supers.activate(this)) this.discovery.onSuperCast();
   }
 
   // --------------------------------------------------- Cheat-Konsole
@@ -619,13 +755,13 @@ export class Game {
       return true;
     }
     // Kartenauswahl offen: Karten bleiben sichtbar, sind aber gesperrt, bis die Konsole zu ist
-    if (this.state === 'levelup' || this.state === 'weaponpick' || this.state === 'superpick') {
+    if (this.state === 'levelup' || this.state === 'weaponpick' || this.state === 'superpick' || this.state === 'relicpick') {
       this.consolePrev = this.state;
       this.state = 'console';
       return true;
     }
     // Startmenü: Spiel direkt beginnen und Konsole darüber öffnen
-    if (this.state === 'menu' && !this.lockPurpose && !this.smithy.isOpen) {
+    if (this.menuFree) {
       this.audio.start();
       this.beginPlay();
       this.consolePrev = 'playing';
@@ -641,7 +777,7 @@ export class Game {
     if (this.consolePrev === 'paused') {
       this.state = 'paused';
       this.ui.showPause(true);
-    } else if (this.consolePrev === 'levelup' || this.consolePrev === 'weaponpick' || this.consolePrev === 'superpick') {
+    } else if (this.consolePrev === 'levelup' || this.consolePrev === 'weaponpick' || this.consolePrev === 'superpick' || this.consolePrev === 'relicpick') {
       this.state = this.consolePrev;
     } else if (this.input.allowUnlocked) {
       this.audio.start();
@@ -706,6 +842,7 @@ export class Game {
     this.audio.uiClick();
     if (def) {
       this.player.addWeapon(def.id, this, replace);
+      this.chronicle.onWeaponCount(this.player.inventory.length, this);
       this.effects.ring(this.player.pos, def.color, 0.5, 5, 0.7, 0.9, true);
       this.effects.burst(new THREE.Vector3(this.player.pos.x, this.player.pos.y + 1.2, this.player.pos.z), def.color, 30, 7, {
         up: 1.1,
@@ -735,14 +872,17 @@ export class Game {
   onPlayerDeath(): void {
     if (this.state === 'dead') return;
     this.state = 'dead';
+    this.hero.end();
     this.deadT = 0;
     this.modalT = 0;
     this.deathShown = false;
     this.player.cancelActions();
     this.forgeRanged.clear();
     this.forgeMelee.clear();
+    this.realm.stop();
     this.ui.hideLevelUp();
     this.harvest.clear();
+    this.discovery.onDeath();
     this.meta.flush();
     this.ui.showPause(false);
     this.ui.setCharge('none', 0);
@@ -758,6 +898,7 @@ export class Game {
   // ------------------------------------------------------------- Wellen
   private startWave(n: number): void {
     this.wave = n;
+    this.hero.onWave(n);
     const bossWave = n % 5 === 0;
     const count = Math.min(95, Math.round(6 + n * 2.4 + Math.pow(n, 1.35) * 0.55));
     const queue: { type: EnemyType; t: number }[] = [];
@@ -795,23 +936,24 @@ export class Game {
     }
     queue.sort((a, b) => a.t - b.t);
 
-    this.spawnQueue = queue;
+    this.spawnQueue = this.bosses.shapeWave(n, queue);
     this.waveClock = 0;
     this.waveState = 'spawning';
     this.boss = null;
     this.ui.hideBoss();
     const found = this.harvest.spawnWave(n);
+    this.discovery.onWaveStart(n);
 
     if (bossWave) {
-      this.audio.bossSpawn();
-      this.ui.announce(this.bossName, `Welle ${n} · Boss · ${found}`, true);
+      // Name und Auftritt übernimmt die Titelkarte beim Erscheinen
+      this.bosses.plan(n, found);
     } else {
       this.audio.waveStart();
       this.ui.announce(`Welle ${n}`, `${n === 1 ? 'Die Horde erwacht' : n % 5 === 4 ? 'Ein Boss naht …' : 'Sie kommen!'} · ${found}`);
     }
   }
 
-  private doSpawn(type: EnemyType, capped = true): void {
+  private doSpawn(type: EnemyType, capped = true, elite?: AffixId[]): void {
     // Obergrenzen für die gemeinen Spezialisten
     const row = capped ? NEW_ENEMY_TABLE.find((r) => r.type === type) : undefined;
     if (row) {
@@ -858,19 +1000,20 @@ export class Game {
     const maxR = isBoss ? 21 : 38;
     const pos = this.world.findSpawnPoint(this.player.pos.x, this.player.pos.z, minR, maxR);
     if (isBoss) {
-      const e = this.enemies.spawn('boss', pos, this.wave);
-      this.boss = e;
-      this.ui.showBoss(this.bossName);
-      this.ui.setBossHp(1, e.hp, e.maxHp);
-      this.effects.portal(pos, 0xff4a2a, true);
-      this.effects.ring(pos, 0xff5a3c, 1, 9, 0.9, 0.85, true);
-      this.audio.bossSpawn();
-      this.shake(0.8);
+      this.bosses.spawnBoss(pos, this.bossName || pick(BOSS_NAMES));
     } else {
-      this.enemies.spawn(type, pos, this.wave);
+      const e = this.enemies.spawn(type, pos, this.wave);
       this.effects.portal(pos, 0xa855f7, false);
       this.introduce(type);
+      if (elite) this.bosses.elites.promote(e, elite);
     }
+  }
+
+  /** Lebensleiste gehört jetzt diesem Boss */
+  setBoss(e: Enemy, name: string): void {
+    this.boss = e;
+    this.ui.showBoss(name);
+    this.ui.setBossHp(e.hp / e.maxHp, e.hp, e.maxHp);
   }
 
   /** Gegner an genau dieser Stelle erzeugen (Teilung, Wiedergänger, Paare) */
@@ -923,7 +1066,7 @@ export class Game {
       while (this.spawnQueue.length > 0 && this.spawnQueue[0].t <= this.waveClock) {
         if (this.enemies.aliveCount >= 115) break;
         const item = this.spawnQueue.shift()!;
-        this.doSpawn(item.type);
+        this.doSpawn(item.type, true, item.elite);
       }
       if (this.spawnQueue.length === 0) this.waveState = 'fighting';
       return;
@@ -943,6 +1086,7 @@ export class Game {
       if (this.enemies.aliveCount === 0) {
         this.waveState = 'intermission';
         this.intermissionT = 5;
+        this.discovery.onWaveClear(this.wave);
         this.audio.waveStart();
         // alles Liegengebliebene einsammeln, dazu eine Prämie
         this.pickups.collectAllLoot();
@@ -962,6 +1106,7 @@ export class Game {
   // --------------------------------------------------------- Kampf-Logik
   /** Trefferwirkungen von Waffen (Brennen, Frost, Kettenblitz, Lebensraub). */
   applyOnHit(e: Enemy, onHit: OnHit, dmg: number): void {
+    if (e.shielded) return;
     if (onHit.burn) e.applyBurn(dmg * onHit.burn, 3);
     if (onHit.slow) e.applySlow(onHit.slow, 2);
     if (onHit.lifesteal) this.player.heal(dmg * onHit.lifesteal);
@@ -1010,11 +1155,19 @@ export class Game {
   ): void {
     if (e.gone) return;
     if (e.dormant) e.beh?.wake?.(e, this);
-    amount *= e.takenMul * (e.buffT > 0 ? 0.6 : 1);
+    amount *= e.takenMul * (e.buffT > 0 ? 0.6 : 1) * this.hero.damageMult(e, source);
+    const dealt = this.bosses.modifyDamage(e, amount, dirX, dirZ, opts, source);
+    if (dealt === null) return;
+    amount = dealt;
     const dot = source === 'dot';
+    const relic = !!opts.relic;
+    const boost = this.relics.modifyDamage(this, e, amount, crit, source, relic);
+    amount = boost.amount;
+    crit = boost.crit;
+    const quiet = dot || !!opts.soft;
     // Kontaktpunkt: auf der Seite, von der der Schlag kommt
     const point = this.tmpHit.set(e.pos.x - dirX * e.radius * 0.55, e.pos.y + e.height * 0.55, e.pos.z - dirZ * e.radius * 0.55);
-    if (!dot) {
+    if (!quiet) {
       this.frameHits++;
       const kind = opts.kind ?? (source === 'bow' ? 'pierce' : 'slash');
       const power = (opts.power ?? 0.9) * (crit ? 1.25 : 1);
@@ -1028,33 +1181,46 @@ export class Game {
         this.effects.sparks(point, dirX, 0.4, dirZ, color, 4, 9, 0.5);
       }
     }
-    e.takeDamage(amount, dirX, dirZ, knockback, this, !dot, { heavy: opts.heavy, launch: opts.launch, crit });
-    if (!dot && !opts.bonded) this.forgeRanged.damaged(e, amount);
+    e.takeDamage(amount, dirX, dirZ, knockback, this, !quiet, { heavy: opts.heavy, launch: opts.launch, crit });
+    if (!relic) this.hero.onHit(e, crit, source);
+    if (!quiet && !opts.bonded) this.forgeRanged.damaged(e, amount);
+    if (!quiet && !opts.bonded) this.realm.struck(e);
     if (!e.dead) e.beh?.onHit?.(e, this, amount);
-    const top = new THREE.Vector3(e.pos.x, e.pos.y + e.height + 0.25, e.pos.z);
-    this.ui.spawnDamageText(top, String(Math.max(1, Math.round(amount))), source === 'super' ? 'super' : crit ? 'crit' : dot ? 'dot' : source === 'bow' ? 'arrow' : 'normal', e.id);
-    if (dot) return;
+    if (!opts.hideNumber) {
+      const top = new THREE.Vector3(e.pos.x, e.pos.y + e.height + 0.25, e.pos.z);
+      this.ui.spawnDamageText(top, String(Math.max(1, Math.round(amount))), source === 'super' ? 'super' : crit ? 'crit' : quiet ? 'dot' : source === 'bow' ? 'arrow' : 'normal', e.id);
+    }
+    if (quiet || relic) return;
     this.combo++;
     this.comboT = COMBO_WINDOW;
+    this.chronicle.onCombo(this.combo, this);
     if (crit && this.frameHits <= 4) {
       this.audio.crit();
       this.effects.glint(point.x, point.y + 0.2, point.z, 0xffd36e, 2.4, 0.16);
     }
+    this.relics.onHit(this, e, amount, crit, source, boost.lucky, boost.windCrit);
   }
 
   onEnemyKilled(e: Enemy): void {
+    if (this.bosses.quietKill(e)) return;
     this.kills++;
+    this.hero.onKill(e);
     if (e.type !== 'wraith' && e.type !== 'goblin' && e.type !== 'tick') {
       this.soulSites.push({ x: e.pos.x, z: e.pos.z, t: this.elapsed });
       if (this.soulSites.length > 40) this.soulSites.shift();
     }
     this.supers.onKill(this, e);
     this.forgeMelee.onKill(this, e);
+    this.bosses.onKill(e);
     this.dropLoot(e);
+    this.discovery.onKill(e);
     const isBoss = e.type === 'boss';
     if (isBoss) {
-      this.boss = null;
-      this.ui.hideBoss();
+      // ein zweiter Boss (Konsole) behält die Leiste
+      if (this.boss === e) {
+        this.boss = null;
+        this.ui.hideBoss();
+      }
       this.shake(1.0);
       this.audio.levelUp();
       this.ui.announce('BOSS BESIEGT', 'Die Horde gerät ins Wanken');
@@ -1094,6 +1260,7 @@ export class Game {
   }
 
   onPlayerHurt(dmg: number, attacker?: Enemy): void {
+    this.bosses.onPlayerHurt(attacker);
     this.audio.hurt();
     this.ui.flashHit();
     this.postfx.pulseHurt(0.85);
@@ -1110,12 +1277,14 @@ export class Game {
     this.camRig.rollKick(side * 0.35);
     this.combo = 0;
     this.ui.setCombo(0, 0);
+    this.discovery.onHurt();
   }
 
   /** Würde in diesem Moment gleich etwas den Spieler treffen? */
   checkPerfectDodge(): boolean {
     const p = this.player.pos;
     for (const e of this.enemies.list) if (e.threatens(p.x, p.z)) return true;
+    if (this.bosses.threatens(p.x, p.z)) return true;
     return this.projectiles.threatens(this.player);
   }
 
@@ -1124,6 +1293,7 @@ export class Game {
     this.audio.perfectDodge();
     this.ui.banner('PERFEKT AUSGEWICHEN', 'Nächster Schlag ist kritisch');
     this.player.grantRiposte();
+    this.discovery.onPerfectDodge();
     const at = new THREE.Vector3(this.player.pos.x, this.player.pos.y + 1.1, this.player.pos.z);
     this.effects.glint(at.x, at.y, at.z, 0x9fe8ff, 4.5, 0.3);
     this.effects.ring(this.player.pos, 0xbff4ff, 0.5, 6, 0.55, 0.8, true);
@@ -1155,6 +1325,7 @@ export class Game {
     const before = this.player.hp;
     this.player.heal(amount);
     const gained = this.player.hp - before;
+    this.relics.onHeal(this, gained, amount);
     if (gained > 0.5) {
       this.audio.heal();
       this.ui.spawnDamageText(new THREE.Vector3(this.player.pos.x, this.player.pos.y + 2.1, this.player.pos.z), `+${Math.round(gained)}`, 'heal');
@@ -1312,6 +1483,7 @@ export class Game {
     const p = this.player;
     this.ui.setHp(p.hp, p.stats.maxHp);
     this.ui.setXp(p.xp, p.xpNext, p.level);
+    this.hero.updateHud();
     this.ui.setKills(this.kills);
     const remaining = this.enemies.aliveCount + this.spawnQueue.length;
     this.ui.setWave(this.wave, remaining, this.waveState === 'intermission' ? this.intermissionT : null, this.runTime);
@@ -1344,10 +1516,32 @@ export class Game {
     const running = this.state === 'playing' || this.state === 'dead';
     const t = running ? this.timeCtl.step(dt) : { player: dt, world: dt, fx: dt };
 
+    // die Weltenwahl zeigt ihre eigene Szene
+    if (this.worldScreen.isOpen) {
+      this.realm.frame(dt);
+      this.worldScreen.update(dt);
+      this.worldScreen.render(this.renderer);
+      this.input.endFrame();
+      return;
+    }
+
     // Die Schmiede hat ihre eigene Werkstatt – die Arena ruht so lange
     if (this.smithy.isOpen) {
       this.smithy.update(dt);
       this.smithy.render(this.renderer);
+      this.input.endFrame();
+      return;
+    }
+    // ebenso die Reliktkammer der Chronik
+    if (this.discovery.isOpen) {
+      this.discovery.screen.update(dt);
+      this.discovery.screen.render(this.renderer);
+      this.input.endFrame();
+      return;
+    }
+    if (this.hall.isOpen) {
+      this.hall.update(dt);
+      this.hall.render(this.renderer);
       this.input.endFrame();
       return;
     }
@@ -1358,9 +1552,13 @@ export class Game {
         if (this.warmup) {
           const under = (y: number) => new THREE.Vector3(0, y, 0);
           if (this.warmupFrames === 0) {
+            this.effects.beam(under(0), 0x000000, 0.001, 0.001, 0.3);
+            this.effects.ring(under(-40), 0x000000, 0.001, 0.002, 0.3, 0);
             this.effects.ribbons.path([under(-40), under(-39.9)], { color: 0xffffff, width: 0.01, life: 0.3 });
             // Boden-Spuren haben einen eigenen Shader, der sonst erst beim ersten Treffer übersetzt wird
             this.effects.decals.add('scorch', 0, 0, 0.001, { color: 0x000000, life: 0.2 });
+            // Lichtsäule (Portale, Welteffekte) ebenfalls vorab übersetzen
+            this.effects.beam(under(0.5), 0x000000, 0.001, 0.01, 0.2);
           }
           if (++this.warmupFrames > 3) {
             this.scene.remove(this.warmup);
@@ -1395,15 +1593,26 @@ export class Game {
           this.levelBurst();
         }
         if (this.input.pressed('KeyQ')) this.trySuper();
-        if (this.input.pressed('KeyE') && this.harvest.reachable) {
-          this.startMining();
-          this.input.endFrame();
-          break;
+        if (this.input.pressed('KeyE')) {
+          // Ort oder Vorkommen: was näher ist, gewinnt
+          if (this.landmarks.reachable && (!this.harvest.reachable || this.landmarks.nearDist <= this.harvest.nearDist)) {
+            if (this.landmarks.interact() && (this.state as GameState) !== 'playing') {
+              this.input.endFrame();
+              break;
+            }
+          } else if (this.harvest.reachable) {
+            this.startMining();
+            this.input.endFrame();
+            break;
+          }
         }
         this.player.update(t.player, this.input, this);
+        this.hero.update(t.player, this.input.pressed('KeyR'));
         this.forgeMelee.update(t.player, this);
         this.supers.update(dt, this);
         this.enemies.update(t.world, this, dt);
+        this.bosses.update(t.world, dt);
+        this.realm.update(t.world);
         this.projectiles.update(t.world, this);
         this.forgeRanged.update(t.world, this);
         this.pickups.update(t.world, this);
@@ -1437,12 +1646,15 @@ export class Game {
           }
         } else if (this.player.pendingLevels > 0 || this.pendingWeaponPick) {
           this.beginModalMoment();
+        } else if (this.landmarks.hasPending && !this.supers.active) {
+          this.landmarks.openPending();
         }
         break;
       }
       case 'levelup':
       case 'weaponpick':
       case 'superpick':
+      case 'relicpick':
       case 'mining':
       case 'console':
       case 'paused': {
@@ -1457,6 +1669,7 @@ export class Game {
         this.deadT += dt;
         this.player.update(t.player, this.input, this);
         this.enemies.update(t.world, this, dt);
+        this.bosses.update(t.world, dt);
         this.projectiles.update(t.world, this);
         this.effects.update(t.fx);
         this.updateCamera(dt, false);
@@ -1472,10 +1685,13 @@ export class Game {
       }
     }
 
+    this.realm.frame(dt);
     const pp = this.player.pos;
     this.footing.update(pp.x, this.world.heightAt(pp.x, pp.z), pp.z, this.cameraYaw, this.state !== 'menu' && !this.player.dead);
     this.input.endFrame();
-    this.harvest.updateWorld(running ? t.world : 0);
+    const orbs = this.landmarks.reachable && this.harvest.reachable;
+    this.harvest.updateWorld(running ? t.world : 0, orbs && this.landmarks.nearDist <= this.harvest.nearDist);
+    this.discovery.update(this.state === 'playing' ? t.world : 0, orbs && this.harvest.nearDist < this.landmarks.nearDist);
     if (this.state === 'mining') this.harvest.update(dt);
     this.postfx.render(dt, this.aimBlend, this.timeCtl.slowAmount, this.state === 'dead' ? 0 : this.player.hp / this.player.stats.maxHp);
     if (this.state === 'mining') this.harvest.render(this.renderer);

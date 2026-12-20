@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { heightAt, TERRAIN_SEG, TERRAIN_SIZE } from '../world';
+import { drawnHeightAt, TERRAIN_SEG, TERRAIN_SIZE } from '../world';
 
 /**
  * Exakt die sichtbare Geländeoberfläche (dieselben Stützpunkte und Dreiecke wie
@@ -16,7 +16,7 @@ function data(): Float32Array {
   if (heights) return heights;
   heights = new Float32Array(N * N);
   for (let j = 0; j < N; j++) {
-    for (let i = 0; i < N; i++) heights[j * N + i] = heightAt(-TERRAIN_SIZE / 2 + i * CELL, -TERRAIN_SIZE / 2 + j * CELL);
+    for (let i = 0; i < N; i++) heights[j * N + i] = drawnHeightAt(-TERRAIN_SIZE / 2 + i * CELL, -TERRAIN_SIZE / 2 + j * CELL);
   }
   return heights;
 }

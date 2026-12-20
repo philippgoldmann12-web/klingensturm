@@ -869,7 +869,7 @@ export class ForgeMelee {
       const side = dx * p.dashDir.z - dz * p.dashDir.x > 0 ? 1 : -1;
       p.strike(game, e, 2.8, p.dashDir.z * side, -p.dashDir.x * side, 7 * p.stats.knockback, { kind: 'slash', swipe: side, heavy: true, power: 1.2, launch: 4, raw: true });
       game.effects.shapes.streak(this.tmp.set(e.pos.x, e.pos.y + e.height * 0.55, e.pos.z), Math.atan2(p.dashDir.x, p.dashDir.z) + 1.3 * side, -1.6, 1.6, 0.5, { color: 0xffffff, dur: 0.2, boost: 2 });
-      if (e.dead) p.refundDash();
+      if (e.dead) p.refundDash(game);
       hits++;
     }
     if (hits) {

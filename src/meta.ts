@@ -71,6 +71,12 @@ export const LEVEL_SLOTS = [1, 2, 2, 3, 3];
 
 /** Bauplan der Schmiedewaffen */
 const CRAFT: Record<string, Cost> = {
+  bell: { stahl: 55, eisen: 12, glut: 5 },
+  trident: { stahl: 80, glas: 12, eisen: 14, frost: 8 },
+  fan: { stahl: 105, kern: 1, blut: 14, glut: 10 },
+  harp: { stahl: 60, mond: 10, sturm: 6 },
+  briar: { stahl: 75, glas: 15, mond: 12, frost: 6 },
+  drill: { stahl: 120, kern: 2, mond: 18, sturm: 12 },
   fists: { stahl: 45, eisen: 10, glut: 4 },
   repeater: { stahl: 50, mond: 10, sturm: 4 },
   frostorb: { stahl: 65, glas: 14, mond: 14, frost: 7 },
@@ -188,6 +194,13 @@ export class Meta {
 
   affords(cost: Cost): boolean {
     return (Object.entries(cost) as [MatId, number][]).every(([id, n]) => this.data.mats[id] >= n);
+  }
+
+  /** Material ausgeben, z. B. um einen Helden freizukaufen. */
+  spend(cost: Cost): boolean {
+    if (!this.pay(cost)) return false;
+    this.flush();
+    return true;
   }
 
   private pay(cost: Cost): boolean {

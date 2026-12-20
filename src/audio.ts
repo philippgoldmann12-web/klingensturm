@@ -1,4 +1,6 @@
-interface ToneOpts {
+import { playMotif, type Motif } from './arsenalAudio';
+
+export interface ToneOpts {
   freq: number;
   to?: number;
   dur: number;
@@ -10,7 +12,7 @@ interface ToneOpts {
   send?: number;
 }
 
-interface NoiseOpts {
+export interface NoiseOpts {
   dur: number;
   vol: number;
   freq: number;
@@ -23,6 +25,14 @@ interface NoiseOpts {
   delay?: number;
   attack?: number;
   send?: number;
+}
+
+/** Anschlussstellen für die Klangteppiche anderer Welten */
+export interface AudioBus {
+  ctx: AudioContext;
+  out: GainNode;
+  reverb: GainNode;
+  noise: AudioBuffer;
 }
 
 export type SwingStyle = 'slash' | 'thrust' | 'smash' | 'sweep' | 'dual';
@@ -41,6 +51,13 @@ export class AudioSys {
   private pickupStep = 0;
   private pickupAt = 0;
   muted = false;
+  /** ersetzt den Klangteppich der Heide */
+  ambience: ((bus: AudioBus) => void) | null = null;
+
+  bus(): AudioBus | null {
+    if (!this.ctx) return null;
+    return { ctx: this.ctx, out: this.master!, reverb: this.reverb!, noise: this.noiseBuf! };
+  }
 
   start(): void {
     if (this.ctx) {
@@ -84,7 +101,8 @@ export class AudioSys {
     this.reverb = ctx.createGain();
     this.reverb.connect(conv).connect(wet).connect(this.master);
 
-    this.buildAmbience();
+    if (this.ambience) this.ambience(this.bus()!);
+    else this.buildAmbience();
   }
 
   private buildAmbience(): void {
@@ -148,7 +166,7 @@ export class AudioSys {
 
   // ------------------------------------------------------- Bausteine
   /** Verhindert, dass sich dasselbe Geräusch bei Massentreffern stapelt. */
-  private gate(key: string, gap: number): boolean {
+  gate(key: string, gap: number): boolean {
     const ctx = this.ctx;
     if (!ctx || this.muted) return false;
     const t = ctx.currentTime;
@@ -166,7 +184,7 @@ export class AudioSys {
     }
   }
 
-  private tone(o: ToneOpts): void {
+  tone(o: ToneOpts): void {
     const ctx = this.ctx;
     if (!ctx || !this.master) return;
     const t = ctx.currentTime + (o.delay ?? 0);
@@ -184,7 +202,7 @@ export class AudioSys {
     osc.stop(t + o.dur + 0.02);
   }
 
-  private noise(o: NoiseOpts): void {
+  noise(o: NoiseOpts): void {
     const ctx = this.ctx;
     if (!ctx || !this.master || !this.noiseBuf) return;
     const t = ctx.currentTime + (o.delay ?? 0);
@@ -205,6 +223,10 @@ export class AudioSys {
     this.out(g, o.send ?? 0);
     src.start(t, Math.random() * 0.6);
     src.stop(t + o.dur + 0.02);
+  }
+
+  motif(id: Motif, step = 0): void {
+    if (this.gate(id, 0.07)) playMotif(id, step, (o) => this.tone(o), (o) => this.noise(o));
   }
 
   private vary(spread = 0.08): number {

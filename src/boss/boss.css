@@ -1,0 +1,153 @@
+/* Titelkarte beim Auftritt eines Bosses */
+.bosscard {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 6;
+  opacity: 0;
+  visibility: hidden;
+}
+
+.bosscard.show {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.2s ease;
+}
+
+.bosscard:not(.show) {
+  transition: opacity 0.45s ease, visibility 0s 0.45s;
+}
+
+.bc-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 7vh;
+  background: #05030a;
+  transform: scaleY(0);
+}
+
+.bc-bar.top {
+  top: 0;
+  transform-origin: top;
+}
+
+.bc-bar.bottom {
+  bottom: 0;
+  transform-origin: bottom;
+}
+
+.bosscard.show .bc-bar {
+  transform: scaleY(1);
+  transition: transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.bc-text {
+  position: absolute;
+  left: 7vw;
+  bottom: 31vh;
+  max-width: 70vw;
+  font-family: var(--font-title, Georgia, serif);
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.95), 0 0 24px rgba(0, 0, 0, 0.8);
+}
+
+.bc-text::before {
+  content: '';
+  position: absolute;
+  left: -22px;
+  top: 4px;
+  bottom: 4px;
+  width: 4px;
+  background: var(--boss);
+  box-shadow: 0 0 18px var(--boss);
+}
+
+.bc-kicker {
+  font-size: 14px;
+  letter-spacing: 0.32em;
+  text-transform: uppercase;
+  color: #d8def2;
+}
+
+.bc-name {
+  font-size: clamp(38px, 6vw, 82px);
+  font-weight: 900;
+  line-height: 1.02;
+  letter-spacing: 0.06em;
+  color: #fff;
+}
+
+.bc-title {
+  font-size: clamp(18px, 2.2vw, 30px);
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--boss);
+}
+
+.bc-hint {
+  margin-top: 10px;
+  font-family: Barlow, system-ui, sans-serif;
+  font-size: 17px;
+  font-weight: 500;
+  color: #e8e4f4;
+}
+
+.bosscard.show .bc-text > * {
+  animation: bc-in 0.55s cubic-bezier(0.2, 0.9, 0.2, 1) backwards;
+}
+
+.bosscard.show .bc-name {
+  animation-delay: 0.12s;
+}
+
+.bosscard.show .bc-title {
+  animation-delay: 0.3s;
+}
+
+.bosscard.show .bc-hint {
+  animation-delay: 0.75s;
+}
+
+@keyframes bc-in {
+  from {
+    opacity: 0;
+    transform: translateX(-46px);
+    filter: blur(6px);
+  }
+}
+
+/* Lebensleiste in der Farbe des Bosses, mit Phasenmarken */
+.boss-wrap .boss-bar {
+  position: relative;
+}
+
+.boss-wrap.tinted .boss-name {
+  color: var(--boss);
+}
+
+.boss-wrap.tinted .boss-bar .fill {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--boss) 45%, #12040c), var(--boss));
+  box-shadow: 0 0 16px var(--boss);
+}
+
+.boss-mark {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  margin-left: -1px;
+  background: #fff;
+  opacity: 0.85;
+  box-shadow: 0 0 6px #000;
+}
+
+/* unverwundbar: die Leiste wird zu schraffiertem Stahl */
+.boss-wrap.shielded .boss-bar .fill {
+  background: repeating-linear-gradient(115deg, #aab4cc 0 8px, #5d6784 8px 16px);
+  box-shadow: 0 0 14px rgba(190, 210, 255, 0.6);
+}
+
+/* Die Gegnervorstellung wartet hinter der Titelkarte nicht im Bild */
+body:has(.bosscard.show) .enemy-intro {
+  opacity: 0;
+}

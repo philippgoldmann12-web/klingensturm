@@ -30,8 +30,9 @@ Produktions-Build: `npm run build`, Vorschau davon: `npm run preview`.
 | Mausrad | Kameraabstand ändern |
 | `Shift` / `Leertaste` | Sprint-Ausweichen mit kurzer Unverwundbarkeit, im letzten Moment = perfektes Ausweichen |
 | `1` `2` `3` / Klick | Upgrade-Karte bei Stufenaufstieg wählen |
-| `E` | Kristallader abbauen / Sonderbaum fällen |
-| `F` (Startmenü) | Die Schmiede öffnen |
+| `E` | Kristallader abbauen / Sonderbaum fällen / Ort auf der Karte nutzen |
+| `R` | Fähigkeit des gewählten Helden |
+| `H` `R` `F` `C` (Startmenü) | Helden · Welten · Schmiede · Chronik |
 | `Esc` / `P` | Pause (Klick auf den Pause-Bildschirm setzt fort, dort auch die Stärke des Kamerawackelns) |
 | `M` | Ton stumm schalten |
 
@@ -68,6 +69,49 @@ Ab **Stufe 7** (danach bei 20, 30, 40 …) wählst du aus **drei Superattacken**
 | ❄️ Eiszeit | Frostwelle friert alles in Eiskristallen ein, die dann zerspringen |
 | ☀️ Sonnenlanze | Riesiger Lichtstrahl, den du mit der Maus über das Schlachtfeld ziehst |
 | 🌀 Leerenstrudel | Schwarzes Loch saugt alle Gegner ein und kollabiert in einer Explosion |
+| 🦌 Wilde Jagd | Eine Geisterherde stürmt durch die Horde |
+| 🐙 Ruf der Tiefe | Etwas Großes greift aus dem Boden |
+| 🪷 Morgenblüte | Eine Lichtblüte entfaltet sich über dem Schlachtfeld |
+
+## Welten
+
+Im Startmenü unter **Welten** (`R`) wählst du den Schauplatz. Die Wahl wird gespeichert.
+
+| Welt | Was sie verändert |
+| --- | --- |
+| Zwielichtheide | Deckung durch Bäume und Säulen, keine Gefahren im Boden – gut zum Lernen |
+| Glutschlund | Lava verbrennt dich und die Horde, Glutschlote werfen alles in die Luft, Vulkanausbrüche |
+| Frostweite | Glatteis, platzende Frostkristalle, Schneestürme – an Lagerfeuern wärmst du dich |
+| Leuchtsumpf | Sprungpilze, giftige Sporenblasen, bremsendes Wasser, Nachtblüten |
+
+## Helden
+
+Unter **Helden** (`H`) wählst du, wer kämpft. Neue Helden schaltest du durch erspielte Ziele oder Material frei.
+
+| Held | Fähigkeit (`R`) | Eigenheit |
+| --- | --- | --- |
+| Stahlritter | – | Volle Wirkung aller Waffen und Mutationen |
+| Nachtschleicher | Ernte: zerschneidet alle Gezeichneten | Drei Sprintladungen, die zeichnen |
+| Glutkoloss | Ablassen: Magma-Explosion | Sammelt Hitze, Ausweichen ist ein Rammstoß |
+| Sternenseherin | Sternbild: drei Sterne spannen ein Feld | Nachladender Schild, Ausweichen ist ein Teleport |
+
+## Bosse und Elite-Gegner
+
+Alle 5 Wellen kommt ein Boss mit drei Phasen und angekündigten Angriffen:
+
+- **Grollhorn, der Mauerbrecher** – Sturmangriffe; lock es gegen einen Findling.
+- **Morren, der Totenglöckner** – Klangwellen mit Lücken.
+- **Vesperia, die Spiegelfürstin** – finde die echte unter den Trugbildern.
+- **Orreron, der Sternenwächter** – rotierende Strahlen und Anker, die seinen Schild halten.
+- **Der Dämonenfürst** – ab halbem Leben im Zorn.
+
+Ab Welle 4 tauchen **Elite-Gegner** auf: Bollwerk, Glutbringer, Sturmgeladen, Schattenspringer, Wächter und Blutgier, später auch kombiniert.
+
+## Relikte, Orte und Chronik
+
+- **30 Relikte** in fünf Aspekten (Glut, Sturm, Frost, Blut, Leere). Zwei und vier Relikte eines Aspekts wecken eine Resonanz.
+- **Orte auf der Karte:** Relikttruhe, Blutaltar, Obelisk, Fluchstein, Quelle, Schmiedefeuer, Schwurglocke und Gefallener Stern. Besiegte Bosse hinterlassen eine Truhe.
+- **Chronik** (`C`): 26 Taten mit Belohnungen, vier Segen, freischaltbare Relikte.
 
 ## Die Schmiede
 
@@ -170,11 +214,15 @@ Drücke **`-` `+` `I` `G` `P`** gleichzeitig (oder schnell nacheinander, innerha
 | `stufe <n>` · `autolevel` | Stufen überspringen · Upgrades automatisch wählen |
 | `gott` · `heilen` · `leben <max>` | Unverwundbar · volle Heilung · maximales Leben setzen |
 | `schaden <f>` · `tempo <f>` · `angriffstempo <f>` | Multiplikatoren für Schaden, Laufgeschwindigkeit, Angriffstempo |
-| `waffen` · `waffe <id>` | Alle 28 Waffen freischalten · bestimmte Waffe ausrüsten |
+| `waffen` · `waffe <id>` | Alle 36 Waffen freischalten · bestimmte Waffe ausrüsten |
 | `super <id> [stufe]` · `super voll` · `super unendlich` | Superattacke setzen · aufladen · immer geladen |
 | `welle <n>` · `spawn <typ> [n]` · `boss` · `töten` | Welle springen · Gegner erzeugen · Boss rufen · alle Gegner töten |
 | `rune <id>` · `rune weg` | Mutation auf die geführte Waffe (nur für diese Runde) · Mutationen entfernen |
 | `material [n]` · `freischalten` · `ader` · `baum` | Material geben · alles schmieden und auf Stufe 5 · Kristallader oder Sonderbaum erzeugen |
+| `welt <zwielicht\|glut\|frost\|moor>` · `ereignis` | Welt wechseln · Weltereignis auslösen |
+| `held <name>` · `helden` | Held wechseln · alle Helden freischalten |
+| `boss <name>` · `elite [art\|alle]` | Bestimmten Boss oder Elite-Gegner rufen |
+| `relikt <id\|wahl\|alle\|weg>` · `ort [name\|alle]` | Relikte geben · Orte auf der Karte erzeugen |
 | `upgrade <id> [n]` · `tp <x> <z>` | Bestimmtes Upgrade geben · teleportieren |
 | `schwierigkeit <id>` | Schwierigkeit mitten in der Runde wechseln (`baby`, `breadstick`, `normal`, `wolfram`, `atomic`) – lebende Gegner werden angepasst |
 
@@ -183,12 +231,12 @@ Daneben gibt es Schnellknöpfe, Schalter (Gottmodus, XP unendlich, Super unendli
 ## Spielprinzip
 
 - Endlose Wellen: Gegner erscheinen über Portale rund um den Spieler, jede geschaffte Welle bringt eine kurze Verschnaufpause und etwas Heilung.
-- Alle 5 Wellen erscheint ein Boss mit eigener Lebensleiste, Flächenangriff, Projektilsalve und beschworenen Dienern.
+- Alle 5 Wellen erscheint ein Boss mit eigener Lebensleiste (siehe oben).
 - Gegnertypen: Grunts, schnelle Runner, zähe Brutes, schießende Kultisten, Bosse – und zehn Spezialisten mit eigenen Kniffen (siehe unten).
 - Besiegte Gegner lassen Erfahrungskristalle (und gelegentlich Heilung) fallen – einsammeln, um aufzusteigen.
 - Bei jedem Stufenaufstieg gibt es 3 zufällige Verbesserungen (18 Upgrades in drei Seltenheitsstufen: Schaden, Reichweite, Tempo, Krit, Lebensraub, Mehrfachschuss, Durchschlag, Magnet usw.).
 - Große, frei begehbare Karte (ca. 168 m Radius) mit Steinkreis-Arena, Ruinen, Wäldern, Felsen und Bergkulisse unter Dämmerlicht.
-- **Waffen:** Nach jeder 3. Welle wählst du aus 3 neuen Waffen (bei vollem Inventar ersetzt du eine). 28 Waffen insgesamt, davon 6 aus der Schmiede. Von Anfang an im Spiel: 12 Nahkampf (Schwert, Zwillingsdolche, Kriegshammer, Sturmspeer, Sense, Katana, Berserkeraxt, Glutklinge, Eisfang, Sturmbringer, Kettenmorgenstern, Rapier) und 10 Fernkampf (Bogen, Armbrust, Wurfbeile, Glutstab, Frostzepter, Sturmzepter, Sonnenspeer, Chakram, Totenkopfstab, Splitterstab). Jede hat eigenes Modell, Angriffsstil und Spezialangriff; Effekte wie Brennen, Frost, Betäubung, Kettenblitz, Explosionen, Zielsuche und Abpraller.
+- **Waffen:** Nach jeder 3. Welle wählst du aus 3 neuen Waffen (bei vollem Inventar ersetzt du eine). 36 Waffen insgesamt, ein Teil davon aus der Schmiede. Von Anfang an im Spiel: 12 Nahkampf (Schwert, Zwillingsdolche, Kriegshammer, Sturmspeer, Sense, Katana, Berserkeraxt, Glutklinge, Eisfang, Sturmbringer, Kettenmorgenstern, Rapier) und 10 Fernkampf (Bogen, Armbrust, Wurfbeile, Glutstab, Frostzepter, Sturmzepter, Sonnenspeer, Chakram, Totenkopfstab, Splitterstab). Dazu kommen Blutkrallen, Pulverhorn, Totenglocke, Gezeitenzacke, Sonnenfächer, Spiegelharfe, Dornenkeim und Sternbohrer. Jede hat eigenes Modell, Angriffsstil und Spezialangriff; Effekte wie Brennen, Frost, Betäubung, Kettenblitz, Explosionen, Zielsuche und Abpraller.
 - Prozedurale Audio-Synthese (WebAudio) mit geschichteten Treffersounds, Hall und Kompressor.
 
 ## Die zehn Spezialisten
@@ -235,6 +283,11 @@ In der Cheat-Konsole: `spawn alle` oder z. B. `spawn wurm 3`.
 - `src/enemyModels.ts` – Gegnermodelle (Ghul, Imp, Stein-Oger, Kultist, Dämonenfürst), geteilt zwischen allen Gegnern
 - `src/enemyModelsNew.ts` – Modelle der Spezialisten, inklusive durchsichtigem Gallert-Material
 - `src/projectiles.ts` / `src/pickups.ts` – Pfeile, Gegnerprojektile, XP- & Heil-Orbs
+- `src/worlds/` – die drei neuen Welten, ihre Gefahren, Klänge und die Weltenwahl
+- `src/boss/` – Bosse, Bodenangriffe, Elite-Arten
+- `src/hero*.ts` – Helden: Werte, Modelle, Fähigkeiten, Heldenhalle
+- `src/relics.ts` · `src/landmarks.ts` · `src/chronicle*.ts` · `src/discovery.ts` – Relikte, Orte, Chronik
+- `src/arsenal*.ts` · `src/rites.ts` · `src/riteModels.ts` – die neuen Waffen und Superattacken
 - `src/world.ts` – Terrain-Shader, Bäume, Felsen, Säulen, Feuerschalen, Gebirgsring, Kollisionen
 - `src/arenaFloor.ts` / `src/scenery.ts` – Arenaboden (Steinplatten, Runen), Himmel mit Polarlicht, Flammen, Banner
 - `src/footing.ts` – goldener Standring unter dem Spieler

@@ -12,7 +12,7 @@ import { Effects, type HitKind } from './effects';
 import { PlayerFooting } from './footing';
 import { EnemyManager, NEW_ENEMY_TABLE, pickEnemyType, type Enemy, type EnemyType, type SpawnOpts } from './enemies';
 import { ENEMY_INFO } from './enemyAI';
-import { Input } from './input';
+import { IDLE_CONTROLS, Input, type Controls } from './input';
 import { type ModDef } from './forge';
 import { ForgeMelee } from './forgeMelee';
 import { ForgeRanged } from './forgeRanged';
@@ -72,6 +72,8 @@ const BOSS_NAMES = [
   'GRUMLOK, DER VERSCHLINGER',
 ];
 
+/** Tempo der Welt, während man Erz abbaut */
+const MINING_WORLD_SPEED = 0.5;
 const SENSITIVITY = 0.0022;
 /** Blickrichtung der Menükamera (vom Ritter aus gesehen). */
 const MENU_AZIMUTH = -1.38;
@@ -871,6 +873,8 @@ export class Game {
 
   onPlayerDeath(): void {
     if (this.state === 'dead') return;
+    // beim Erzabbau gefallen: die HUD war ausgeblendet
+    if (this.state === 'mining') this.ui.showHud(true);
     this.state = 'dead';
     this.hero.end();
     this.deadT = 0;
@@ -1510,11 +1514,42 @@ export class Game {
     this.tick(dt);
   };
 
+  /** Kampf läuft – auch während man nebenbei Erz schlägt */
+  get live(): boolean {
+    return this.state === 'playing' || (this.state === 'mining' && this.harvest.worldRuns);
+  }
+
+  /** Ein Schritt Kampfgeschehen. `real` = Zeit ohne Zeitlupe. */
+  private simulate(real: number, t: { player: number; world: number; fx: number }, controls: Controls, ability: boolean): void {
+    this.player.update(t.player, controls, this);
+    this.hero.update(t.player, ability);
+    this.forgeMelee.update(t.player, this);
+    this.supers.update(real, this);
+    this.enemies.update(t.world, this, real);
+    this.bosses.update(t.world, real);
+    this.realm.update(t.world);
+    this.projectiles.update(t.world, this);
+    this.forgeRanged.update(t.world, this);
+    this.pickups.update(t.world, this);
+    this.effects.update(t.fx);
+    this.applyCameraFx(real);
+    this.updateWaves(t.world);
+
+    if (this.comboT > 0) {
+      this.comboT -= t.world;
+      if (this.comboT <= 0) this.combo = 0;
+    }
+    this.ui.setCombo(this.combo, this.comboT / COMBO_WINDOW);
+  }
+
   private tick(dt: number): void {
     this.elapsed += dt;
     this.frameHits = 0;
     const running = this.state === 'playing' || this.state === 'dead';
-    const t = running ? this.timeCtl.step(dt) : { player: dt, world: dt, fx: dt };
+    // Erzabbau: die Horde schläft nicht, läuft aber nur mit halbem Tempo
+    const digging = this.state === 'mining' && this.harvest.worldRuns;
+    const slow = digging ? dt * MINING_WORLD_SPEED : dt;
+    const t = running ? this.timeCtl.step(dt) : { player: slow, world: slow, fx: slow };
 
     // die Weltenwahl zeigt ihre eigene Szene
     if (this.worldScreen.isOpen) {
@@ -1606,25 +1641,7 @@ export class Game {
             break;
           }
         }
-        this.player.update(t.player, this.input, this);
-        this.hero.update(t.player, this.input.pressed('KeyR'));
-        this.forgeMelee.update(t.player, this);
-        this.supers.update(dt, this);
-        this.enemies.update(t.world, this, dt);
-        this.bosses.update(t.world, dt);
-        this.realm.update(t.world);
-        this.projectiles.update(t.world, this);
-        this.forgeRanged.update(t.world, this);
-        this.pickups.update(t.world, this);
-        this.effects.update(t.fx);
-        this.applyCameraFx(dt);
-        this.updateWaves(t.world);
-
-        if (this.comboT > 0) {
-          this.comboT -= t.world;
-          if (this.comboT <= 0) this.combo = 0;
-        }
-        this.ui.setCombo(this.combo, this.comboT / COMBO_WINDOW);
+        this.simulate(dt, t, this.input, this.input.pressed('KeyR'));
 
         // Tod durch Gegner?
         if (this.player.dead) {
@@ -1655,7 +1672,6 @@ export class Game {
       case 'weaponpick':
       case 'superpick':
       case 'relicpick':
-      case 'mining':
       case 'console':
       case 'paused': {
         // eingefroren – nur Kamera/Himmel aktuell halten
@@ -1663,6 +1679,21 @@ export class Game {
         this.applyCameraFx(0);
         this.world.update(0, this.player.pos, this.camera.position);
         this.ui.updateDamage(0, this.camera);
+        break;
+      }
+      case 'mining': {
+        this.updateCamera(digging ? slow : 0, false);
+        if (digging) {
+          this.runTime += dt;
+          this.simulate(slow, t, IDLE_CONTROLS, false);
+          if (!this.player.dead) this.updateHud();
+          this.world.update(slow, this.player.pos, this.camera.position);
+          this.ui.updateDamage(dt, this.camera);
+        } else {
+          this.applyCameraFx(0);
+          this.world.update(0, this.player.pos, this.camera.position);
+          this.ui.updateDamage(0, this.camera);
+        }
         break;
       }
       case 'dead': {
@@ -1690,8 +1721,8 @@ export class Game {
     this.footing.update(pp.x, this.world.heightAt(pp.x, pp.z), pp.z, this.cameraYaw, this.state !== 'menu' && !this.player.dead);
     this.input.endFrame();
     const orbs = this.landmarks.reachable && this.harvest.reachable;
-    this.harvest.updateWorld(running ? t.world : 0, orbs && this.landmarks.nearDist <= this.harvest.nearDist);
-    this.discovery.update(this.state === 'playing' ? t.world : 0, orbs && this.harvest.nearDist < this.landmarks.nearDist);
+    this.harvest.updateWorld(running || digging ? t.world : 0, orbs && this.landmarks.nearDist <= this.harvest.nearDist);
+    this.discovery.update(this.state === 'playing' || digging ? t.world : 0, orbs && this.harvest.nearDist < this.landmarks.nearDist);
     if (this.state === 'mining') this.harvest.update(dt);
     this.postfx.render(dt, this.aimBlend, this.timeCtl.slowAmount, this.state === 'dead' ? 0 : this.player.hp / this.player.stats.maxHp);
     if (this.state === 'mining') this.harvest.render(this.renderer);

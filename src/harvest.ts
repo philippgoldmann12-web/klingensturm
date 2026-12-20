@@ -59,6 +59,7 @@ export class Harvest {
   readonly mining: Mining;
   readonly woodcutting: Woodcutting;
   private active: Minigame | null = null;
+  private working: MapNode | null = null;
   private leaving: { group: THREE.Group; t: number }[] = [];
   private near: MapNode | null = null;
   private clock = 0;
@@ -85,7 +86,8 @@ export class Harvest {
   // ============================================================ Auftauchen
   /** Neue Welle: alles Alte weg, frische Vorkommen her. Liefert einen Text dazu. */
   spawnWave(wave: number): string {
-    while (this.nodes.length) this.retire(this.nodes[0]);
+    // das gerade bearbeitete Vorkommen bleibt stehen (beim Erzabbau läuft die Welt weiter)
+    for (const n of [...this.nodes]) if (n !== this.working) this.retire(n);
     const total = nodeCount(wave, getDifficulty().extraNodes);
     const ores = Math.ceil(total / 2);
     const trees = total - ores;
@@ -200,6 +202,7 @@ export class Harvest {
   clear(): void {
     this.active?.abort();
     this.active = null;
+    this.working = null;
     while (this.nodes.length) this.retire(this.nodes[0]);
     for (const l of this.leaving) this.drop(l.group);
     this.leaving.length = 0;
@@ -338,9 +341,11 @@ export class Harvest {
     const game = this.game;
     const play: Minigame = isWood(node.kind) ? this.woodcutting : this.mining;
     this.active = play;
+    this.working = node;
     this.layer.classList.add('hidden');
     play.open(node.kind, nodeYield(game.wave, getDifficulty().loot), (finished, aborted) => {
       this.active = null;
+      this.working = null;
       if (finished) {
         game.effects.burst(new THREE.Vector3(node.pos.x, node.pos.y + 1.4, node.pos.z), material(node.kind).color, 40, 9, { up: 1, life: 0.8, size: 0.18, gravity: 6 });
         this.retire(node);
@@ -348,6 +353,11 @@ export class Harvest {
       done(aborted);
     });
     return true;
+  }
+
+  /** Läuft die Welt trotz offenem Minispiel weiter? */
+  get worldRuns(): boolean {
+    return !!this.active?.worldRuns;
   }
 
   update(dt: number): void {

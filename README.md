@@ -163,10 +163,10 @@ Adern und Bäume bringen pro Welle zusätzlich 10 % mehr, Gegner 5 % mehr.
 
 ### Adern und Sonderbäume
 
-Mit **jeder Welle** verschwindet, was noch auf der Karte steht, und neue Vorkommen tauchen rund um dich auf: zu Beginn vier bis sieben, später bis zu zwölf, je zur Hälfte Kristalladern und Sonderbäume. Lichtsäulen und Pfeile am Bildrand zeigen dir den Weg. Mit `E` startet das passende Minispiel, das Spiel wartet solange.
+Mit **jeder Welle** verschwindet, was noch auf der Karte steht, und neue Vorkommen tauchen rund um dich auf: zu Beginn vier bis sieben, später bis zu zwölf, je zur Hälfte Kristalladern und Sonderbäume. Lichtsäulen und Pfeile am Bildrand zeigen dir den Weg. Mit `E` startet das passende Minispiel.
 
-- **Kristallader:** Du schlägst die Erzbrocken mit der Spitzhacke ab. Treffer auf den leuchtenden Ring zählen dreifach.
-- **Sonderbaum:** Du fällst ihn im Takt: Klick oder Leertaste, wenn der schrumpfende Ring den Zielring trifft. Erst die eine Seite, dann die andere – dann kippt der Stamm.
+- **Kristallader:** Du schlägst die Erzbrocken mit der Spitzhacke ab. Treffer auf den leuchtenden Ring zählen dreifach. Dabei **läuft die Horde mit halbem Tempo weiter** und kann dich treffen (`Esc` bricht ab), dafür bringt die Ader **doppelt so viel**.
+- **Sonderbaum:** Du fällst ihn im Takt: Klick oder Leertaste, wenn der schrumpfende Ring den Zielring trifft. Erst die eine Seite, dann die andere – dann kippt der Stamm. Beim Holzfällen wartet das Spiel.
 
 ### Mutationen
 

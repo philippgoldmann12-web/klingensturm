@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Game } from './game';
 import { icon } from './icons';
 import { material } from './meta';
-import { Minigame } from './minigame';
+import { backdropTexture, Minigame } from './minigame';
 import { TAU, clamp, lerp } from './math';
 import { rock } from './models';
 
@@ -10,6 +10,11 @@ import { rock } from './models';
  * Das Abbau-Minispiel: Erzbrocken mit der Spitzhacke anschlagen, bis der
  * Kristall frei liegt.
  */
+
+/** Die Horde arbeitet weiter, dafür bringt die Ader doppelt so viel. */
+export const ORE_RISK_BONUS = 2;
+/** So nah gilt ein Gegner als Bedrohung (m) */
+const THREAT_RANGE = 14;
 
 /** Sekunden, bis die Schwachstelle weiterwandert */
 const SPOT_TIME = 2.4;
@@ -103,6 +108,10 @@ const LAYOUT: [number, number, number][] = [
 ];
 
 export class Mining extends Minigame {
+  override readonly risky = true;
+  protected override readonly bonus = ORE_RISK_BONUS;
+  private danger: HTMLElement;
+  private lastHp = 0;
   private ringTex = ringTexture();
   private crystal = new THREE.Group();
   private pick: THREE.Group;
@@ -123,7 +132,20 @@ export class Mining extends Minigame {
   private bitGeo = new THREE.OctahedronGeometry(0.07);
 
   constructor(game: Game) {
-    super(game, { cls: 'mine-ore', kicker: 'Kristallader', hint: 'Erz anklicken, bis der Kristall frei liegt · <b>Ring treffen</b> = Volltreffer · Den Kristall selbst nicht treffen' });
+    super(game, { cls: 'mine-ore', kicker: 'Kristallader', hint: 'Erz anklicken, bis der Kristall frei liegt · <b>Ring treffen</b> = Volltreffer · Den Kristall selbst nicht treffen<br><b>Die Horde läuft mit halbem Tempo weiter</b> – Esc bricht ab' });
+    this.danger = document.createElement('div');
+    this.danger.className = 'mine-danger';
+    this.danger.innerHTML = `<div class="md-hurt"></div><div class="md-panel"><div class="md-hp"><i></i><b></b></div><div class="md-threat"></div></div>`;
+    this.overlay.prepend(this.danger);
+    // in der Mitte dunkel, am Rand durchsichtig: man sieht die Horde kommen
+    // (sichtbar ist von der Fläche nur etwa das innere Drittel)
+    this.backdrop.material.map?.dispose();
+    this.backdrop.material.map = backdropTexture([
+      [0, 'rgba(22,16,30,0.9)'],
+      [0.13, 'rgba(14,11,20,0.8)'],
+      [0.32, 'rgba(6,6,12,0.3)'],
+      [1, 'rgba(3,3,7,0.3)'],
+    ]);
     this.light.position.set(0, 0.2, 0.3);
     this.camera.position.set(0, 0.3, 10.2);
     this.camera.lookAt(0, 0.34, 0);
@@ -181,7 +203,40 @@ export class Mining extends Minigame {
     return g;
   }
 
+  /** Lebensbalken, Warnung und Treffer-Blitz: draußen wird weitergekämpft. */
+  private watch(): void {
+    const { player, enemies } = this.game;
+    this.danger.classList.toggle('hidden', this.revealT >= 0);
+    const max = player.stats.maxHp;
+    (this.danger.querySelector('.md-hp i') as HTMLElement).style.transform = `scaleX(${clamp(player.hp / max, 0, 1).toFixed(3)})`;
+    this.danger.querySelector('.md-hp b')!.textContent = `${Math.ceil(player.hp)} / ${Math.round(max)}`;
+    if (player.hp < this.lastHp - 0.5) {
+      const hurt = this.danger.querySelector('.md-hurt') as HTMLElement;
+      hurt.classList.remove('go');
+      void hurt.offsetWidth;
+      hurt.classList.add('go');
+      this.shake = Math.max(this.shake, 0.3);
+    }
+    this.lastHp = player.hp;
+
+    let count = 0;
+    let nearest = Infinity;
+    for (const e of enemies.list) {
+      if (e.gone || e.dormant) continue;
+      const d = Math.hypot(e.pos.x - player.pos.x, e.pos.z - player.pos.z) - e.radius;
+      if (d > THREAT_RANGE) continue;
+      count++;
+      if (d < nearest) nearest = d;
+    }
+    const el = this.danger.querySelector('.md-threat') as HTMLElement;
+    const text = count ? `${count} Gegner nah · nächster ${Math.max(0, Math.round(nearest))} m` : 'Noch ist die Luft rein';
+    if (el.textContent !== text) el.textContent = text;
+    el.classList.toggle('near', count > 0);
+    this.danger.classList.toggle('close', nearest < 4);
+  }
+
   protected start(color: number): void {
+    this.lastHp = this.game.player.hp;
     this.weakHits = 0;
     this.scratched = false;
     this.cool = 0.25;
@@ -415,6 +470,7 @@ export class Mining extends Minigame {
   }
 
   protected frame(dt: number): void {
+    this.watch();
     this.cool -= dt;
 
     // Spitzhacke folgt der Maus

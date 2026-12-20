@@ -72,6 +72,8 @@ const BOSS_NAMES = [
   'GRUMLOK, DER VERSCHLINGER',
 ];
 
+/** Spieltempo im Kampf (Bewegung, Angriffe, Abklingzeiten) */
+const GAME_TEMPO = 1.12;
 /** Tempo der Welt, während man Erz abbaut */
 const MINING_WORLD_SPEED = 0.5;
 const SENSITIVITY = 0.0022;
@@ -906,7 +908,7 @@ export class Game {
     const bossWave = n % 5 === 0;
     const count = Math.min(95, Math.round(6 + n * 2.4 + Math.pow(n, 1.35) * 0.55));
     const queue: { type: EnemyType; t: number }[] = [];
-    const interval = clamp(0.62 - n * 0.02, 0.2, 0.62);
+    const interval = clamp(0.5 - n * 0.018, 0.15, 0.5);
     let t = 0.5;
 
     if (bossWave) {
@@ -1089,7 +1091,7 @@ export class Game {
       }
       if (this.enemies.aliveCount === 0) {
         this.waveState = 'intermission';
-        this.intermissionT = 5;
+        this.intermissionT = 3;
         this.discovery.onWaveClear(this.wave);
         this.audio.waveStart();
         // alles Liegengebliebene einsammeln, dazu eine Prämie
@@ -1548,8 +1550,9 @@ export class Game {
     const running = this.state === 'playing' || this.state === 'dead';
     // Erzabbau: die Horde schläft nicht, läuft aber nur mit halbem Tempo
     const digging = this.state === 'mining' && this.harvest.worldRuns;
-    const slow = digging ? dt * MINING_WORLD_SPEED : dt;
-    const t = running ? this.timeCtl.step(dt) : { player: slow, world: slow, fx: slow };
+    const pace = dt * GAME_TEMPO;
+    const slow = digging ? pace * MINING_WORLD_SPEED : dt;
+    const t = running ? this.timeCtl.step(pace) : { player: slow, world: slow, fx: slow };
 
     // die Weltenwahl zeigt ihre eigene Szene
     if (this.worldScreen.isOpen) {
@@ -1641,7 +1644,7 @@ export class Game {
             break;
           }
         }
-        this.simulate(dt, t, this.input, this.input.pressed('KeyR'));
+        this.simulate(pace, t, this.input, this.input.pressed('KeyR'));
 
         // Tod durch Gegner?
         if (this.player.dead) {

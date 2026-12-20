@@ -1147,63 +1147,6 @@
   }
 }
 
-.mine-result {
-  position: absolute;
-  left: 50%;
-  bottom: 5vh;
-  transform: translateX(-50%);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 9px;
-  padding: 16px 34px 18px;
-  min-width: 340px;
-  border-radius: 14px;
-  background: linear-gradient(180deg, rgba(16, 18, 28, 0.95), rgba(8, 9, 14, 0.94));
-  border: 1px solid color-mix(in srgb, var(--c) 60%, transparent);
-  box-shadow: 0 0 50px color-mix(in srgb, var(--c) 35%, transparent);
-  cursor: auto;
-  animation: mine-result 0.4s cubic-bezier(0.2, 1.6, 0.4, 1);
-}
-
-@keyframes mine-result {
-  from {
-    opacity: 0;
-    scale: 0.75;
-  }
-}
-
-.mr-icon {
-  font-size: 40px;
-  color: var(--c);
-  line-height: 1;
-}
-
-.mr-amount {
-  font: 900 34px var(--font-title);
-  line-height: 1;
-}
-
-.mr-amount span {
-  font-size: 18px;
-  color: var(--c);
-}
-
-.mr-lines {
-  display: flex;
-  gap: 14px;
-  font: 500 12px var(--font-ui);
-  color: #bdb6a6;
-}
-
-.mr-lines b {
-  color: var(--teal);
-}
-
-.mr-lines .lost {
-  opacity: 0.4;
-}
-
 /* ============================================================ Beute im HUD */
 .loot-hud {
   position: absolute;
@@ -1303,9 +1246,6 @@
 }
 
 .mine-bonus .mb-yield b,
-.mr-lines .mr-scale b {
-  color: var(--gold);
-}
 
 /* Erzabbau unter Gefahr: die Arena bleibt am Rand sichtbar, dazu Leben und Warnung */
 .mine-danger .md-panel {
@@ -1394,4 +1334,66 @@
 
 .mine-bonus .mb-danger {
   color: #ffb35a;
+}
+
+/* Fund am Rand, ohne das Spiel anzuhalten */
+#loot-toasts {
+  position: fixed;
+  right: 18px;
+  top: 46%;
+  z-index: 62;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.loot-toast {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 16px 9px 12px;
+  border-radius: 10px;
+  border-right: 4px solid var(--mc);
+  background: rgba(10, 12, 19, 0.9);
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.45);
+  font: 600 14px var(--font-ui);
+  color: #e8e2d2;
+  animation: loot-toast 3.2s ease forwards;
+}
+
+.loot-toast .gi {
+  width: 24px;
+  height: 24px;
+  color: var(--mc);
+}
+
+.loot-toast b {
+  font-size: 19px;
+  color: var(--mc);
+}
+
+@keyframes loot-toast {
+  0% {
+    opacity: 0;
+    translate: 40px 0;
+    scale: 0.9;
+  }
+  8% {
+    opacity: 1;
+    translate: 0 0;
+    scale: 1.08;
+  }
+  14% {
+    scale: 1;
+  }
+  85% {
+    opacity: 1;
+    translate: 0 0;
+  }
+  100% {
+    opacity: 0;
+    translate: 20px -8px;
+  }
 }

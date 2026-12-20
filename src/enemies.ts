@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { getDifficulty } from './difficulty';
 import type { Game } from './game';
 import { clamp, damp, easeOutCubic, lerp, TAU } from './math';
+import { ATTACKS } from './attacks';
 import { BEHAVIOURS, type AICtx, type Behaviour, type Steer } from './enemyAI';
 import { createEnemyModel, gibMaterials } from './enemyModels';
 import type { CharParts } from './models';
@@ -244,6 +245,8 @@ export class Enemy {
   shielded = false;
   /** weicht dem Spieler nicht aus (Sturmangriff) */
   noPush = false;
+  /** Haltung beim Sonderangriff: 'light' bricht nur ein schwerer Treffer, 'all' gar keiner */
+  poise: 'none' | 'light' | 'all' = 'none';
   elite: EliteState | null = null;
   /** Elite-Wächter, der gerade den Schaden abfängt */
   wardedBy: Enemy | null = null;
@@ -257,10 +260,12 @@ export class Enemy {
     this.bossId = type === 'boss' ? (opts.boss ?? 'demon') : null;
     const variant = this.bossId && this.bossId !== 'demon' ? BOSSES[this.bossId] : null;
     this.cfg = variant ? { ...CONFIG.boss, ...variant.stats } : CONFIG[type];
-    this.beh = variant ? variant.behaviour : type === 'spiegelbild' ? mirrorImage : type === 'anker' ? starAnchor : (BEHAVIOURS[type] ?? null);
+    this.beh = variant ? variant.behaviour : type === 'spiegelbild' ? mirrorImage : type === 'anker' ? starAnchor : (BEHAVIOURS[type] ?? ATTACKS[type] ?? null);
     this.gen = opts.gen ?? 0;
-    const hpScale = 1 + (wave - 1) * 0.17 + Math.pow(wave, 1.75) * 0.012;
-    const dmgScale = 1 + (wave - 1) * 0.075;
+    // zäher und bissiger: die Horde soll Druck machen
+    const hpScale = (1 + (wave - 1) * 0.2 + Math.pow(wave, 1.75) * 0.015) * 2;
+    // die ersten Wellen sind zum Reinkommen, ab Welle 4 beißen sie voll zu
+    const dmgScale = (1 + (wave - 1) * 0.085) * (1.05 + Math.min(0.2, (wave - 1) * 0.07));
     const spdScale = 1 + Math.min(0.42, wave * 0.017);
     const diff = getDifficulty();
     this.maxHp = Math.round(this.cfg.hp * hpScale * diff.hp);
@@ -270,7 +275,8 @@ export class Enemy {
     this.radius = this.cfg.radius;
     this.height = this.cfg.height;
     this.mass = this.cfg.mass;
-    this.xpValue = Math.round(this.cfg.xp * (1 + wave * 0.04));
+    // etwas mehr Erfahrung, weil jeder Gegner länger steht
+    this.xpValue = Math.round(this.cfg.xp * (1 + wave * 0.04) * 1.15);
     if (type === 'slime') {
       const g = SLIME_GEN[Math.min(2, this.gen)];
       this.maxHp = Math.max(1, Math.round(this.maxHp * g.hp));
@@ -470,7 +476,7 @@ export class Enemy {
         const w = other.mass / (other.mass + this.mass);
         this.pos.x += (ox / d) * push * w;
         this.pos.z += (oz / d) * push * w;
-        if (kbSpeed > 7 && other.staggerT <= 0 && other.type !== 'boss') {
+        if (kbSpeed > 7 && other.staggerT <= 0 && other.type !== 'boss' && other.poise === 'none') {
           const share = 0.45 * clamp(this.mass / other.mass, 0.2, 1);
           other.kb.x += this.kb.x * share;
           other.kb.z += this.kb.z * share;
@@ -605,6 +611,12 @@ export class Enemy {
       g += f * 0.6;
       b += f;
     }
+    // wer gerade zu einem Sonderangriff ausholt, glimmt rot
+    if (this.poise !== 'none') {
+      const f = 0.2 + Math.sin(this.time * 20) * 0.1;
+      r += f;
+      g += f * 0.12;
+    }
     for (const mat of this.mats) mat.emissive.setRGB(r, g, b);
   }
 
@@ -690,8 +702,14 @@ export class Enemy {
       if (this.actionT <= 0) {
         this.action = 'none';
         this.volley(game, player);
+        this.mem.second = 0.45;
       }
       return;
+    }
+    // zweite, versetzte Salve: wer in eine Lücke ausgewichen ist, muss noch einmal
+    if (this.mem.second > 0) {
+      this.mem.second -= dt;
+      if (this.mem.second <= 0) this.volley(game, player, 0.06);
     }
     if (this.action === 'windup') {
       this.actionT -= dt;
@@ -708,7 +726,7 @@ export class Enemy {
     if (dist < 8 && this.slamCdT <= 0) {
       this.action = 'slam';
       this.actionT = 1.0;
-      this.slamCdT = 5.5;
+      this.slamCdT = 4.2;
       game.effects.telegraph(this.pos, 7.2, 1.0, 0xff4a3a);
       game.effects.glint(this.pos.x + nx, this.pos.y + 4.4, this.pos.z + nz, 0xff6a2a, 4, 0.6);
       game.audio.warn();
@@ -717,7 +735,7 @@ export class Enemy {
     if (dist < 32 && this.volleyCdT <= 0) {
       this.action = 'volley';
       this.actionT = 0.65;
-      this.volleyCdT = 6;
+      this.volleyCdT = 4.5;
       game.effects.glint(this.pos.x, this.pos.y + 3.6, this.pos.z, 0xff9a4a, 3.4, 0.6);
       return;
     }
@@ -746,13 +764,13 @@ export class Enemy {
     }
   }
 
-  private volley(game: Game, player: { pos: THREE.Vector3 }): void {
+  private volley(game: Game, player: { pos: THREE.Vector3 }, twist = 0): void {
     const origin = new THREE.Vector3(this.pos.x, this.pos.y + 3.6, this.pos.z);
     const target = new THREE.Vector3(player.pos.x, player.pos.y + 1.2, player.pos.z);
     const base = target.sub(origin).normalize();
-    const count = 7;
+    const count = 9;
     for (let i = 0; i < count; i++) {
-      const a = (i / (count - 1) - 0.5) * 0.7;
+      const a = (i / (count - 1) - 0.5) * 0.95 + twist;
       const c = Math.cos(a);
       const s = Math.sin(a);
       const dir = new THREE.Vector3(base.x * c + base.z * s, base.y + 0.08, -base.x * s + base.z * c).normalize();
@@ -766,7 +784,14 @@ export class Enemy {
     const origin = new THREE.Vector3(this.pos.x, this.pos.y + 1.45, this.pos.z);
     const target = new THREE.Vector3(player.pos.x, player.pos.y + 1.1, player.pos.z);
     const dir = target.sub(origin).normalize();
-    game.spawnEnemyProjectile(origin, dir, this.damage, 13, 0x7fe8ff, 0.2);
+    const n = game.wave >= 10 ? 5 : game.wave >= 3 ? 3 : 1;
+    for (let i = 0; i < n; i++) {
+      const a = (i - (n - 1) / 2) * 0.2;
+      const c = Math.cos(a);
+      const s = Math.sin(a);
+      _v.set(dir.x * c + dir.z * s, dir.y, -dir.x * s + dir.z * c);
+      game.spawnEnemyProjectile(origin, _v, this.damage * (n > 1 ? 0.85 : 1), 15, 0x7fe8ff, 0.2);
+    }
     game.effects.glint(origin.x, origin.y, origin.z, 0x7fe8ff, 1.6, 0.2);
     game.effects.burst(origin, 0x7fe8ff, 8, 3, { up: 0.4, life: 0.35, size: 0.1 });
     if (this.parts.orb) {
@@ -911,7 +936,8 @@ export class Enemy {
       this.flash = 0.16;
       this.reactTo(dirX, dirZ, heavy ? 1.3 : hit.crit ? 1 : 0.7);
       // Brutes halten beim Ausholen leichte Treffer aus
-      const armored = isBoss || (this.type === 'brute' && this.action === 'windup' && !heavy);
+      const armored =
+        isBoss || this.poise === 'all' || (this.poise === 'light' && !heavy) || (this.type === 'brute' && this.action === 'windup' && !heavy);
       if (!armored) {
         this.action = 'none';
         this.actionT = 0;
@@ -981,6 +1007,9 @@ export class Enemy {
       if (p.shinL) p.shinL.rotation.x = 1.1;
       if (p.legR) p.legR.rotation.x = 0.3;
     }
+    // angekündigte Angriffe sterben mit ihm
+    if (this.type !== 'boss') game.bosses.hazards.clearOwner(this);
+    this.poise = 'none';
     this.beh?.onDeath?.(this, game);
     game.onEnemyKilled(this);
     for (const x of this.extras) x.visible = false;

@@ -32,6 +32,22 @@ export interface CapeState {
   collide: boolean;
 }
 
+/** Abweichender Schnitt und Stoff (Umhänge und Schals der Helden). Ohne Angabe: der Ritterumhang. */
+export interface CapeStyle {
+  length: number;
+  /** halbe Breite oben / Zuwachs bis zum Saum */
+  top: number;
+  flare: number;
+  /** seitlicher Versatz der Aufhängung */
+  offset?: number;
+  texture: () => THREE.Texture;
+  /** Farbe der Innenseite */
+  inner: number;
+  rim: number;
+  /** durchlöcherter, zerfetzter Stoff (Alpha der Textur) */
+  torn?: boolean;
+}
+
 interface Link {
   a: number;
   b: number;
@@ -113,8 +129,12 @@ export class Cape {
   private time = 0;
   private started = false;
 
-  constructor() {
+  constructor(style?: CapeStyle) {
     this.cur = new Float32Array(COUNT * 3);
+    const length = style?.length ?? LENGTH;
+    const top0 = style?.top ?? 0.29;
+    const flare = style?.flare ?? 0.18;
+    const offset = style?.offset ?? 0;
     const uv = new Float32Array(COUNT * 2);
     for (let r = 0; r < ROWS; r++) {
       for (let c = 0; c < COLS; c++) {
@@ -122,8 +142,8 @@ export class Cape {
         const u = (c / (COLS - 1)) * 2 - 1;
         const v = r / (ROWS - 1);
         const top = r === 0;
-        this.rest[i * 3] = u * (0.29 + 0.18 * v);
-        this.rest[i * 3 + 1] = 1.555 - v * LENGTH - (top ? u * u * 0.045 : 0);
+        this.rest[i * 3] = offset + u * (top0 + flare * v);
+        this.rest[i * 3 + 1] = 1.555 - v * length - (top ? u * u * 0.045 : 0);
         // oben um die Schultern gelegt, darunter glatt hinter dem Rücken
         this.rest[i * 3 + 2] = top ? -0.21 + u * u * 0.09 : -0.31 - 0.03 * v + u * u * 0.04;
         uv[i * 2] = c / (COLS - 1);
@@ -198,10 +218,17 @@ export class Cape {
       this.group.add(mesh);
       return { geo, mat };
     };
-    const outer = make(new THREE.Color(1, 1, 1), THREE.FrontSide, capeTexture());
-    const inner = make(new THREE.Color(0x3c0e1a), THREE.BackSide, null);
+    const map = style ? style.texture() : capeTexture();
+    const outer = make(new THREE.Color(1, 1, 1), THREE.FrontSide, map);
+    const inner = make(new THREE.Color(style?.inner ?? 0x3c0e1a), THREE.BackSide, style?.torn ? map : null);
     this.geos = [outer.geo, inner.geo];
     this.mats = [outer.mat, inner.mat];
+    if (style) {
+      for (const m of this.mats) {
+        (m.userData.rim as { value: THREE.Color }).value.setHex(style.rim).multiplyScalar(0.3);
+        if (style.torn) m.alphaTest = 0.5;
+      }
+    }
   }
 
   /** Rotes Aufleuchten bei Treffern */

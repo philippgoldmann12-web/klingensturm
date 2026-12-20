@@ -1,4 +1,6 @@
 import { icon } from './icons';
+import type { BossId } from './boss/common';
+import { AFFIXES, ELITE_TYPES, type AffixId } from './boss/elites';
 import * as THREE from 'three';
 import type { EnemyType } from './enemies';
 import type { Game } from './game';
@@ -7,6 +9,10 @@ import { DIFFICULTIES, difficultyById, getDifficulty, setDifficulty } from './di
 import { UPGRADES } from './upgrades';
 import { WEAPONS, weaponById } from './weapons';
 import { MODS } from './forge';
+import { LANDMARKS, type LandmarkKind } from './landmarks';
+import { RELICS, relicById, type RelicId } from './relics';
+import { HEROES } from './heroes';
+import { isWorldId, travelTo, worldDef, WORLDS } from './worlds/defs';
 
 /**
  * Cheat-Konsole. Öffnen: Minus, Plus, I, G und P gleichzeitig gedrückt halten.
@@ -20,6 +26,8 @@ export interface CheatHooks {
   close(): void;
   startWave(n: number): void;
   spawn(type: EnemyType, count: number): void;
+  boss(id: BossId): void;
+  elite(affixes: AffixId[], type: EnemyType): void;
   killAll(): number;
   grantLevels(n: number): void;
 }
@@ -57,6 +65,27 @@ const ENEMY_ALIAS: Record<string, EnemyType> = {
 };
 /** die zehn neuen Gegner für `spawn alle` */
 const NEW_TEN: EnemyType[] = ['tick', 'mimic', 'sniper', 'slime', 'chain', 'worm', 'drummer', 'eye', 'shepherd', 'goblin'];
+
+const BOSS_ALIAS: Record<string, BossId> = {
+  grollhorn: 'grollhorn',
+  glöckner: 'glockner',
+  glockner: 'glockner',
+  spiegel: 'spiegel',
+  sternwächter: 'sternwart',
+  sternwart: 'sternwart',
+  dämon: 'demon',
+  demon: 'demon',
+};
+const AFFIX_ALIAS: Record<string, AffixId> = {
+  bollwerk: 'bollwerk',
+  glut: 'glut',
+  sturm: 'sturm',
+  schatten: 'schatten',
+  wächter: 'waechter',
+  waechter: 'waechter',
+  blut: 'blut',
+};
+const ELITE_ALIAS: Record<string, EnemyType> = { ghul: 'grunt', imp: 'runner', oger: 'brute', kultist: 'shooter' };
 
 interface Cmd {
   names: string[];
@@ -283,13 +312,23 @@ export class CheatConsole {
           ? [...SUPERS.map((s) => s.id), 'voll', 'unendlich', 'liste']
           : head === 'spawn'
             ? [...ENEMY_TYPES, ...Object.keys(ENEMY_ALIAS), 'alle']
-            : head === 'upgrade'
+            : head === 'boss'
+              ? Object.keys(BOSS_ALIAS)
+              : head === 'elite'
+                ? [...Object.keys(AFFIX_ALIAS), ...Object.keys(ELITE_ALIAS), 'alle']
+            : head === 'held' || head === 'hero'
+              ? HEROES.map((h) => h.id)
+              : head === 'upgrade'
               ? UPGRADES.map((u) => u.id)
               : head === 'xp'
                 ? ['unendlich']
                 : head === 'schwierigkeit' || head === 'diff' || head === 'modus'
                   ? DIFFICULTIES.map((d) => d.id)
-                  : [];
+                  : head === 'relikt' || head === 'relic'
+                    ? [...RELICS.map((r) => r.id), 'wahl', 'alle', 'chronik', 'liste', 'weg']
+                    : head === 'ort' || head === 'poi'
+                      ? [...LANDMARKS.map((l) => l.id), 'alle']
+                      : [];
     const last = parts[parts.length - 1].toLowerCase();
     const hits = pool.filter((p) => p.startsWith(last));
     if (hits.length === 1) {
@@ -311,6 +350,23 @@ export class CheatConsole {
     const onOff = (arg: string | undefined, cur: boolean) => (arg === 'an' || arg === 'on' ? true : arg === 'aus' || arg === 'off' ? false : !cur);
 
     this.cmds = [
+      {
+        names: ['welt', 'world'],
+        usage: 'welt <zwielicht|glut|frost|moor>',
+        help: 'in eine andere Welt reisen (lädt die Seite neu)',
+        run: (a) => {
+          const id = a[0] ?? '';
+          if (!isWorldId(id)) return `Welten: ${WORLDS.map((w) => `${w.id} (${w.name})`).join(', ')}`;
+          g.meta.flush();
+          return travelTo(id) ? `Reise nach ${worldDef(id).name} …` : 'Speichern nicht möglich';
+        },
+      },
+      {
+        names: ['ereignis', 'event'],
+        usage: 'ereignis',
+        help: 'löst das Ereignis der Welt sofort aus',
+        run: () => g.realm.triggerEvent(),
+      },
       {
         names: ['hilfe', 'help', '?'],
         usage: 'hilfe',
@@ -460,6 +516,32 @@ export class CheatConsole {
         },
       },
       {
+        names: ['held', 'hero'],
+        usage: 'held <name>',
+        help: `Helden wechseln: ${HEROES.map((h) => h.id).join(', ')}`,
+        run: (a) => {
+          const want = (a[0] ?? '').toLowerCase();
+          const hero = want ? HEROES.find((h) => h.id.startsWith(want) || h.name.toLowerCase().startsWith(want)) : undefined;
+          if (!hero) return `Held: ${HEROES.map((h) => h.id).join(', ')}`;
+          g.hero.switchTo(hero.id);
+          return `Du bist jetzt: ${hero.name}`;
+        },
+      },
+      {
+        names: ['helden', 'heroes'],
+        usage: 'helden [sperren]',
+        help: 'alle Helden freischalten – „sperren“ setzt den Fortschritt zurück (dauerhaft)',
+        run: (a) => {
+          if (a[0] === 'sperren' || a[0] === 'reset') {
+            g.hero.store.wipe();
+            g.hero.switchTo('ritter');
+            return 'Helden-Fortschritt gelöscht';
+          }
+          g.hero.store.cheatUnlockAll();
+          return 'Alle Helden freigeschaltet';
+        },
+      },
+      {
         names: ['ader', 'kristall'],
         usage: 'ader',
         help: 'eine Kristallader in der Nähe erscheinen lassen',
@@ -470,6 +552,53 @@ export class CheatConsole {
         usage: 'baum',
         help: 'einen Sonderbaum in der Nähe wachsen lassen',
         run: () => (g.spawnNode(true) ? 'Sonderbaum gewachsen' : 'Es stehen schon genug Vorkommen auf der Karte'),
+      },
+      {
+        names: ['relikt', 'relic'],
+        usage: 'relikt <id|wahl|alle|chronik|weg>',
+        help: 'Relikt geben, Auswahl öffnen, alle Relikte/Chronik freischalten oder entfernen',
+        run: (a) => {
+          const w = a[0];
+          if (!w || w === 'liste') return RELICS.map((r) => `${r.id} (${r.name})`).join(', ');
+          if (w === 'weg') {
+            g.relics.clear(g);
+            return 'Alle Relikte dieser Runde entfernt';
+          }
+          if (w === 'chronik') {
+            g.chronicle.cheatUnlockAll();
+            return 'Chronik komplett: alle Taten & Relikte freigeschaltet';
+          }
+          if (w === 'alle') {
+            for (const r of RELICS) g.relics.add(r.id, g);
+            return `Alle ${RELICS.length} Relikte erhalten`;
+          }
+          if (w === 'wahl') {
+            g.landmarks.cheatChoice();
+            window.setTimeout(() => this.hide(), 0);
+            return 'Öffne Reliktauswahl …';
+          }
+          const found = RELICS.find((r) => r.id === (w as RelicId));
+          if (!found) throw new Error(`Relikte: ${RELICS.map((r) => r.id).join(', ')}`);
+          g.relics.add(found.id, g);
+          return `Relikt erhalten: ${relicById(found.id).name} (×${g.relics.count(found.id)})`;
+        },
+      },
+      {
+        names: ['ort', 'poi'],
+        usage: 'ort [truhe|blutaltar|obelisk|fluchstein|quelle|schmiedefeuer|glocke|stern|alle]',
+        help: 'einen Ort auf der Karte in deiner Nähe erscheinen lassen',
+        run: (a) => {
+          const w = a[0];
+          if (w === 'alle') {
+            for (const l of LANDMARKS) g.landmarks.spawnOne(l.id);
+            return `Alle ${LANDMARKS.length} Orte in deiner Nähe erschienen`;
+          }
+          if (w && !LANDMARKS.some((l) => l.id === w)) {
+            throw new Error(`Orte: ${LANDMARKS.map((l) => l.id).join(', ')}, alle`);
+          }
+          const made = g.landmarks.spawnOne(w as LandmarkKind | undefined);
+          return made ? `Ort erschienen: ${LANDMARKS.find((l) => l.id === made)!.name}` : 'Es stehen schon genug Orte auf der Karte';
+        },
       },
       {
         names: ['rune', 'mutation'],
@@ -543,11 +672,36 @@ export class CheatConsole {
       },
       {
         names: ['boss'],
-        usage: 'boss',
-        help: 'einen Boss rufen',
-        run: () => {
-          this.hooks.spawn('boss', 1);
-          return 'Ein Boss erscheint …';
+        usage: 'boss [name]',
+        help: 'einen Boss rufen: grollhorn, glöckner, spiegel, sternwächter, dämon (ohne Name: der nächste der Reihe)',
+        run: (a) => {
+          if (!a[0]) {
+            this.hooks.spawn('boss', 1);
+            return 'Ein Boss erscheint …';
+          }
+          const id = BOSS_ALIAS[a[0]];
+          if (!id) throw new Error('Bosse: grollhorn, glöckner, spiegel, sternwächter, dämon');
+          this.hooks.boss(id);
+          return `Boss: ${a[0]}`;
+        },
+      },
+      {
+        names: ['elite'],
+        usage: 'elite [art|alle] [typ]',
+        help: 'Elite-Gegner rufen: bollwerk, glut, sturm, schatten, wächter, blut (mit + kombinieren); Typ: ghul, imp, oger, kultist',
+        run: (a) => {
+          const typeWord = a[1] ?? 'ghul';
+          const type = ELITE_ALIAS[typeWord] ?? (typeWord as EnemyType);
+          if (!ELITE_TYPES.includes(type)) throw new Error('Typen: ghul, imp, oger, kultist');
+          const word = a[0] ?? AFFIXES[Math.floor(Math.random() * AFFIXES.length)].id;
+          if (word === 'alle') {
+            for (const x of AFFIXES) this.hooks.elite([x.id], type);
+            return 'Je ein Elite jeder Art';
+          }
+          const ids = word.split('+').map((w) => AFFIX_ALIAS[w]);
+          if (ids.some((x) => !x)) throw new Error('Arten: bollwerk, glut, sturm, schatten, wächter, blut, alle');
+          this.hooks.elite(ids, type);
+          return `Elite: ${word} (${typeWord})`;
         },
       },
       {
@@ -665,10 +819,21 @@ export class CheatConsole {
     add('world', '20 Grunts', 'spawn grunt 20');
     add('world', '5 Brutes', 'spawn brute 5');
     add('world', 'Boss', 'boss');
+    add('world', 'Grollhorn', 'boss grollhorn');
+    add('world', 'Glöckner', 'boss glöckner');
+    add('world', 'Spiegelfürstin', 'boss spiegel');
+    add('world', 'Sternenwächter', 'boss sternwächter');
+    add('world', 'Dämonenfürst', 'boss dämon');
+    for (const x of AFFIXES) add('world', `Elite ${x.name}`, `elite ${x.id}`, x.tip);
     add('world', '10 neue Gegner', 'spawn alle');
     add('world', 'Alle töten', 'töten');
+    add('world', 'Weltereignis', 'ereignis');
     for (const d of DIFFICULTIES) add('world', d.name, `schwierigkeit ${d.id}`);
     add('world', 'Zur Arena', 'tp 0 0');
+    add('world', '✦ Reliktwahl', 'relikt wahl');
+    add('world', '✦ Relikttruhe', 'ort truhe');
+    add('world', '✦ Alle Orte', 'ort alle');
+    add('world', '✦ Chronik voll', 'relikt chronik');
     add('forge', '⚒ +100 Material', 'material 100');
     add('forge', '⚒ Alles geschmiedet', 'freischalten');
     add('forge', '◆ Kristallader', 'ader');

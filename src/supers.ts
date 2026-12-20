@@ -1,3 +1,4 @@
+import { Rites, rites } from './rites';
 import * as THREE from 'three';
 import type { Enemy } from './enemies';
 import type { Game } from './game';
@@ -15,7 +16,7 @@ import { makeGlowTexture } from './textures';
  * schneller aufgeladen, bis Stufe III).
  */
 
-export type SuperKind = 'meteor' | 'thunder' | 'blades' | 'frost' | 'sunlance' | 'void';
+export type SuperKind = 'meteor' | 'thunder' | 'blades' | 'frost' | 'sunlance' | 'void' | 'herd' | 'kraken' | 'lotus';
 export const FIRST_SUPER_LEVEL = 7;
 
 /** Bringt diese Stufe eine Superattacken-Wahl? */
@@ -91,6 +92,7 @@ export const SUPERS: SuperDef[] = [
     color2: 0xff7af0,
     desc: 'Ein schwarzes Loch reißt alle Gegner in seinen Schlund, zermalmt sie – und kollabiert in einer violetten Explosion.',
   },
+  ...rites,
 ];
 
 export function superById(id: SuperKind): SuperDef {
@@ -187,7 +189,7 @@ interface SlashLine {
   width: number;
 }
 
-interface Run {
+export interface Run {
   def: SuperDef;
   t: number;
   prev: number;
@@ -218,6 +220,7 @@ export class SuperSystem {
   private tint = 0;
   private tintColor = 0xffffff;
 
+  readonly rites: Rites;
   // Visuals
   private meteors: Meteor[] = [];
   private crystals: Crystal[] = [];
@@ -237,6 +240,7 @@ export class SuperSystem {
   private zAxis = new THREE.Vector3(0, 0, 1);
 
   constructor(private scene: THREE.Scene) {
+    this.rites = new Rites(scene);
     // Eiskristalle
     const cg = new THREE.ConeGeometry(0.32, 1, 5, 1);
     cg.translate(0, 0.5, 0);
@@ -419,7 +423,7 @@ export class SuperSystem {
     const s = p.stats;
     const mult = (s.swordDamage / 28 + s.bowDamage / 32) * 0.5;
     const dmg = 62 * (1 + p.level * 0.1) * mult * RANK_DMG[this.rank];
-    const dur = { meteor: 4.7, thunder: 4.3, blades: 3.6, frost: 4.1, sunlance: 4.0, void: 4.3 }[def.id];
+    const dur = { meteor: 4.7, thunder: 4.3, blades: 3.6, frost: 4.1, sunlance: 4.0, void: 4.3, herd: 4.3, kraken: 4.6, lotus: 4.25 }[def.id];
     this.charge = 0;
     this.announced = false;
     this.run = {
@@ -455,7 +459,7 @@ export class SuperSystem {
     game.effects.decals.add('rune', P.x, P.z, 7.5, { color: def.color, glow: true, boost: 3, opacity: 1, life: dur, spin: 1.4, fadeIn: 0.25, grow: true });
     game.effects.embers(P, def.color, 50, 2.2, 5);
     game.effects.flashLight(P, def.color, 80, 20, 0.8);
-    this.zoom = { meteor: 7, thunder: 5, blades: 2.5, frost: 6, sunlance: 0, void: 4 }[def.id];
+    this.zoom = { meteor: 7, thunder: 5, blades: 2.5, frost: 6, sunlance: 0, void: 4, herd: 6, kraken: 8, lotus: 7 }[def.id];
     return true;
   }
 
@@ -497,6 +501,11 @@ export class SuperSystem {
       case 'void':
         this.runVoid(r, dt, game);
         break;
+      case 'herd':
+      case 'kraken':
+      case 'lotus':
+        this.rites.update(r, game);
+        break;
     }
 
     if (r.t >= r.dur) {
@@ -518,7 +527,7 @@ export class SuperSystem {
   }
 
   // ------------------------------------------------------ Schaden
-  private hit(game: Game, e: Enemy, dmg: number, fromX: number, fromZ: number, opts: { launch?: number; knock?: number; color?: number; kind?: 'magic' | 'blunt' | 'slash' } = {}): void {
+  hit(game: Game, e: Enemy, dmg: number, fromX: number, fromZ: number, opts: { launch?: number; knock?: number; color?: number; kind?: 'magic' | 'blunt' | 'slash' } = {}): void {
     if (e.gone) return;
     const dx = e.pos.x - fromX;
     const dz = e.pos.z - fromZ;
@@ -533,7 +542,7 @@ export class SuperSystem {
     });
   }
 
-  private blast(game: Game, p: THREE.Vector3, radius: number, dmg: number, opts: { launch?: number; stun?: number; slow?: number; burn?: number; color?: number } = {}): number {
+  blast(game: Game, p: THREE.Vector3, radius: number, dmg: number, opts: { launch?: number; stun?: number; slow?: number; burn?: number; color?: number } = {}): number {
     let n = 0;
     for (const e of game.enemies.list) {
       if (e.gone) continue;
@@ -554,7 +563,7 @@ export class SuperSystem {
   }
 
   /** gewaltiger Einschlag mit allem, was das Effektsystem hergibt */
-  private cataclysm(game: Game, p: THREE.Vector3, radius: number, color: number, color2: number, kind: 'fire' | 'frost' | 'shock' | 'light' | 'earth'): void {
+  cataclysm(game: Game, p: THREE.Vector3, radius: number, color: number, color2: number, kind: 'fire' | 'frost' | 'shock' | 'light' | 'earth'): void {
     const fx = game.effects;
     const gy = game.world.heightAt(p.x, p.z);
     const g = this.tmp.set(p.x, gy + 0.15, p.z);

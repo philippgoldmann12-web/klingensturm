@@ -5,6 +5,12 @@ import { clamp, damp, easeOutCubic, lerp, TAU } from './math';
 import { BEHAVIOURS, type AICtx, type Behaviour, type Steer } from './enemyAI';
 import { createEnemyModel, gibMaterials } from './enemyModels';
 import type { CharParts } from './models';
+import type { BossId } from './boss/common';
+import { BOSSES } from './boss/defs';
+import type { EliteState } from './boss/elites';
+import { bossGibMaterials, createBossModel, type BossModelId } from './boss/models';
+import { mirrorImage } from './boss/spiegel';
+import { starAnchor } from './boss/sternwart';
 import { heightAt, World } from './world';
 
 export type EnemyType =
@@ -24,11 +30,16 @@ export type EnemyType =
   | 'eye'
   | 'shepherd'
   | 'goblin'
-  | 'wraith';
+  | 'wraith'
+  // Beiwerk der Bosskämpfe
+  | 'spiegelbild'
+  | 'anker';
 
 export interface SpawnOpts {
   /** Generation beim Teilen (Gallertmutter) */
   gen?: number;
+  /** welcher Boss (nur für Typ 'boss') */
+  boss?: BossId;
 }
 
 /** Zusatzinfos zu einem Treffer (Wucht der Reaktion). */
@@ -72,6 +83,8 @@ const CONFIG: Record<EnemyType, EnemyConfig> = {
   shepherd: { hp: 115, speed: 2.5, damage: 10, radius: 0.6, xp: 28, attackRange: 2, attackCd: 99, windup: 0.5, height: 2.8, mass: 1.2, color: 0x6affd8, ichor: 0x0a4a3a },
   goblin: { hp: 170, speed: 5.6, damage: 0, radius: 0.55, xp: 110, attackRange: 0, attackCd: 99, windup: 0.5, height: 1.4, mass: 1, color: 0xffd040, ichor: 0x8a6a1a },
   wraith: { hp: 24, speed: 4.8, damage: 9, radius: 0.48, xp: 2, attackRange: 1.8, attackCd: 1.1, windup: 0.34, height: 1.85, mass: 0.6, color: 0x8affe8, ichor: 0x2a8a7a },
+  spiegelbild: { hp: 2, speed: 0, damage: 0, radius: 1.2, xp: 0, attackRange: 0, attackCd: 99, windup: 0.5, height: 4.8, mass: 20, color: 0xd050ff, ichor: 0x4a1a6a },
+  anker: { hp: 100, speed: 0, damage: 14, radius: 0.9, xp: 6, attackRange: 0, attackCd: 99, windup: 0.5, height: 2.8, mass: 30, color: 0x6ab8ff, ichor: 0x1a3a6a },
 };
 
 /** Gallertmutter: Größe, Leben und XP je Generation */
@@ -82,7 +95,7 @@ const SLIME_GEN = [
 ];
 
 /** platzen, zerfließen oder verwehen – keine Körperteile */
-const NO_GIBS = new Set<EnemyType>(['tick', 'slime', 'wraith']);
+const NO_GIBS = new Set<EnemyType>(['tick', 'slime', 'wraith', 'spiegelbild', 'anker']);
 
 let nextId = 1;
 
@@ -209,6 +222,9 @@ export class Enemy {
   dormant = false;
   /** Schwebehöhe über dem Boden */
   hoverY = 0;
+  /** Gelände der Welt: Tempo (Wasser, Sturm) und Haftung (Eis: Rückstoß hält länger) */
+  terrainSpeed = 1;
+  grip = 1;
   /** Kriegstrommel-Rausch: schneller und gepanzert */
   buffT = 0;
   /** Grundleuchten (Geister, Raserei) */
@@ -219,6 +235,18 @@ export class Enemy {
   partner: Enemy | null = null;
   /** Zusatzobjekte in der Szene (Laser, Kette, Tarnung …) – werden mit entsorgt */
   readonly extras: THREE.Object3D[] = [];
+  // ---- Bosse & Elite
+  /** welcher Boss ist es (sonst null) */
+  readonly bossId: BossId | null;
+  /** Leben fällt nicht darunter, bis die nächste Phase begonnen hat */
+  hpFloor = 0;
+  /** gerade unverwundbar */
+  shielded = false;
+  /** weicht dem Spieler nicht aus (Sturmangriff) */
+  noPush = false;
+  elite: EliteState | null = null;
+  /** Elite-Wächter, der gerade den Schaden abfängt */
+  wardedBy: Enemy | null = null;
   /** freier Speicher für das Verhalten */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   mem: any = {};
@@ -226,8 +254,10 @@ export class Enemy {
 
   constructor(scene: THREE.Scene, type: EnemyType, pos: THREE.Vector3, wave: number, opts: SpawnOpts = {}) {
     this.type = type;
-    this.cfg = CONFIG[type];
-    this.beh = BEHAVIOURS[type] ?? null;
+    this.bossId = type === 'boss' ? (opts.boss ?? 'demon') : null;
+    const variant = this.bossId && this.bossId !== 'demon' ? BOSSES[this.bossId] : null;
+    this.cfg = variant ? { ...CONFIG.boss, ...variant.stats } : CONFIG[type];
+    this.beh = variant ? variant.behaviour : type === 'spiegelbild' ? mirrorImage : type === 'anker' ? starAnchor : (BEHAVIOURS[type] ?? null);
     this.gen = opts.gen ?? 0;
     const hpScale = 1 + (wave - 1) * 0.17 + Math.pow(wave, 1.75) * 0.012;
     const dmgScale = 1 + (wave - 1) * 0.075;
@@ -281,8 +311,16 @@ export class Enemy {
   }
 
   // ------------------------------------------------------------ Modelle
+  /** Bosse und ihr Beiwerk bringen eigene Modelle mit */
+  private bossModel(): BossModelId | null {
+    if (this.type === 'spiegelbild') return 'spiegel';
+    if (this.type === 'anker') return 'anker';
+    return this.bossId ? BOSSES[this.bossId].model : null;
+  }
+
   private buildMesh(type: EnemyType): CharParts {
-    const model = createEnemyModel(type);
+    const own = this.bossModel();
+    const model = own ? createBossModel(own) : createEnemyModel(type);
     this.mats.push(model.body);
     this.ownedMats.push(model.body, ...model.owned);
     return model.parts;
@@ -332,7 +370,7 @@ export class Enemy {
         if (this.dead) return;
       }
     }
-    const statusSpeed = this.stunT > 0 ? 0 : this.slowT > 0 ? 1 - this.slowAmt : 1;
+    const statusSpeed = (this.stunT > 0 ? 0 : this.slowT > 0 ? 1 - this.slowAmt : 1) * this.terrainSpeed;
     this.updateTint(realDt);
 
     this.attackCdT = Math.max(0, this.attackCdT - dt * (this.buffT > 0 ? 1.7 : 1));
@@ -373,7 +411,7 @@ export class Enemy {
     const buff = this.buffT > 0 ? 1.45 : 1;
 
     // Boss-Sonderaktionen
-    if (this.type === 'boss' && this.stunT <= 0) {
+    if (this.type === 'boss' && !this.beh && this.stunT <= 0) {
       this.updateBoss(dt, player, game, dist, nx, nz);
       dx = player.pos.x - this.pos.x;
       dz = player.pos.z - this.pos.z;
@@ -450,7 +488,7 @@ export class Enemy {
     const pdz = this.pos.z - player.pos.z;
     const pMin = this.radius + player.radius * 0.8;
     const pd2 = pdx * pdx + pdz * pdz;
-    if (pd2 < pMin * pMin && pd2 > 0.0001 && !this.burrowed && !this.dormant) {
+    if (pd2 < pMin * pMin && pd2 > 0.0001 && !this.burrowed && !this.dormant && !this.noPush) {
       const pd = Math.sqrt(pd2);
       const push = (pMin - pd) * 0.7;
       this.pos.x += (pdx / pd) * push;
@@ -460,7 +498,7 @@ export class Enemy {
     // Rückstoß
     this.pos.x += this.kb.x * dt;
     this.pos.z += this.kb.z * dt;
-    const decay = Math.exp(-(this.airborne ? 3 : 9) * dt);
+    const decay = Math.exp(-(this.airborne ? 3 : 9 * this.grip) * dt);
     this.kb.x *= decay;
     this.kb.z *= decay;
 
@@ -643,6 +681,7 @@ export class Enemy {
         game.shake(0.9);
         game.audio.bossSlam();
         if (d < 7.2) game.player.takeDamage(this.damage * 1.5, game, this);
+        game.bosses.demonSlam(this);
       }
       return;
     }
@@ -865,6 +904,7 @@ export class Enemy {
   takeDamage(dmg: number, dirX: number, dirZ: number, knockback: number, game: Game, flash = true, hit: EnemyHit = {}): void {
     if (this.dead) return;
     this.hp -= dmg;
+    if (this.hpFloor > 0 && this.hp < this.hpFloor) this.hp = this.hpFloor;
     const isBoss = this.type === 'boss';
     const heavy = !!hit.heavy;
     if (flash) {
@@ -1002,7 +1042,8 @@ export class Enemy {
 
   /** Zerlegt die Figur in ihre Einzelteile. */
   private spawnGibs(game: Game, dx: number, dz: number, power: number): void {
-    const tpl = gibMaterials(this.type);
+    const own = this.bossModel();
+    const tpl = own ? bossGibMaterials(own) : gibMaterials(this.type);
     this.group.updateMatrixWorld(true);
     const meshes: THREE.Mesh[] = [];
     this.parts.visual.traverse((o) => {

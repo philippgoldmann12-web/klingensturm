@@ -1,3 +1,4 @@
+import { arsenalShot } from './arsenalShots';
 import * as THREE from 'three';
 import type { Enemy } from './enemies';
 import type { Player } from './player';
@@ -27,6 +28,8 @@ export interface ShotOpts {
   returns?: boolean;
   onHit?: OnHit;
   life?: number;
+  /** Geschoss eines Relikts: löst selbst keine Relikte aus */
+  relic?: boolean;
   /** Diese Gegner-IDs werden nicht (nochmal) getroffen */
   skip?: number[];
   /** Mutationen: bei jedem getroffenen Gegner */
@@ -58,6 +61,7 @@ interface Shot {
   returning: boolean;
   onHit?: OnHit;
   charged: boolean;
+  relic?: boolean;
   color: number;
   radius: number;
   fxT: number;
@@ -124,6 +128,11 @@ const HIT_RADIUS: Record<ProjKind, number> = {
   firewave: 1.5,
   cannonball: 0.55,
   orb: 0.75,
+  seed: 0.4,
+  note: 0.48,
+  auger: 0.22,
+  pellet: 0.22,
+  feather: 0.33,
 };
 
 const basic = (c: number, k = 1.6) => new THREE.MeshBasicMaterial({ color: new THREE.Color(c).multiplyScalar(k) });
@@ -155,6 +164,13 @@ export class ProjectileManager {
       return m;
     };
     switch (kind) {
+      case 'seed':
+      case 'note':
+      case 'pellet':
+      case 'auger':
+      case 'feather':
+        spinner.add(arsenalShot(kind));
+        break;
       case 'arrow': {
         add(new THREE.CylinderGeometry(0.024, 0.024, 1.15, 5), basic(0xd8e6ea, 1));
         add(new THREE.ConeGeometry(0.06, 0.22, 5), basic(0xf4fbff, 1.2), 0.68);
@@ -324,6 +340,7 @@ export class ProjectileManager {
     s.returns = o.returns ?? false;
     s.returning = false;
     s.onHit = o.onHit;
+    s.relic = o.relic;
     s.charged = o.charged;
     s.color = o.color;
     s.radius = HIT_RADIUS[o.kind] * (o.charged && o.kind !== 'lance' ? 1.25 : 1);
@@ -586,7 +603,7 @@ export class ProjectileManager {
         const nz = s.vel.z / len;
         this.tmpPoint.lerpVectors(s.prev, s.pos, best.t);
         const big = s.charged || s.kind === 'javelin' || s.kind === 'lance' || s.kind === 'axe';
-        const magic = s.kind === 'orb' || s.kind === 'fireball' || s.kind === 'skull' || s.kind === 'crystal' || s.kind === 'shard' || s.kind === 'firewave';
+        const magic = s.kind === 'seed' || s.kind === 'note' || s.kind === 'feather' || s.kind === 'orb' || s.kind === 'fireball' || s.kind === 'skull' || s.kind === 'crystal' || s.kind === 'shard' || s.kind === 'firewave';
         // Pfeile und Bolzen, die hier enden, bleiben sichtbar stecken – sonst wirkt es, als flögen sie durch
         const behind = s.graze > 0 && s.pierce <= 0 && this.enemyBehind(game, e, nx, nz, s.hit);
         const stops = (s.kind === 'arrow' || s.kind === 'bolt') && s.pierce <= 0 && !behind && s.bounce <= 0 && !s.returns;
@@ -600,13 +617,14 @@ export class ProjectileManager {
           power: big ? 1.3 : s.kind === 'crystal' ? 0.55 : 0.85,
           heavy: s.charged,
           launch: s.charged ? 4 : 0,
+          relic: s.relic,
         });
         if (s.onHit) game.applyOnHit(e, s.onHit, s.dmg);
         s.last = e;
         s.onStrike?.(e, this.tmpPoint);
         game.audio.arrowHit(big);
         game.ui.hitmark();
-        if (big) {
+        if (big && !s.relic) {
           game.shake(s.charged ? 0.3 : 0.14);
           game.kick(nx, 0, nz, s.charged ? 1.8 : 0.8);
         }
@@ -658,6 +676,7 @@ export class ProjectileManager {
       else if (s.kind === 'chakram') s.spinner.rotation.y += dt * 24;
       else if (s.kind === 'fireball') s.spinner.rotation.set(s.life * 9, s.life * 7, 0);
       else if (s.kind === 'shard' || s.kind === 'crystal' || s.kind === 'lance') s.spinner.rotation.z += dt * 10;
+      else if (s.kind === 'auger' || s.kind === 'seed' || s.kind === 'note') s.spinner.rotation.z += dt * 18;
       else if (s.kind === 'cannonball') s.spinner.rotation.x += dt * 9;
       else if (s.kind === 'orb') {
         s.spinner.rotation.y += dt * 3.2;
@@ -715,7 +734,7 @@ export class ProjectileManager {
     const fx = game.effects;
     const len = s.prev.distanceTo(s.pos);
     if (len > 0.001) {
-      const thin = s.kind === 'arrow' || s.kind === 'bolt' || s.kind === 'crystal' || s.kind === 'axe' || s.kind === 'chakram';
+      const thin = s.kind === 'pellet' || s.kind === 'auger' || s.kind === 'arrow' || s.kind === 'bolt' || s.kind === 'crystal' || s.kind === 'axe' || s.kind === 'chakram';
       const size = (thin ? 0.17 : 0.34) * (s.charged ? 1.8 : 1) * (s.kind === 'crystal' ? 0.7 : 1);
       const life = s.charged || !thin ? 0.2 : 0.11;
       const steps = Math.min(8, Math.ceil(len / (size * 1.4)));

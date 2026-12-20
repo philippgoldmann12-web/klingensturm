@@ -80,6 +80,22 @@ function ringGeometry(ring: Ring): THREE.InstancedBufferGeometry {
   return geo;
 }
 
+/** Eigene Halmfarben (und Höhenfaktor) für andere Welten. */
+export interface GrassPalette {
+  baseA: number;
+  baseB: number;
+  tipA: number;
+  tipB: number;
+  dry: number;
+  height?: number;
+}
+
+/** Farbe als GLSL-Literal im linearen Arbeitsfarbraum */
+function glslColor(hex: number): string {
+  const c = new THREE.Color(hex);
+  return `vec3(${c.r.toFixed(4)}, ${c.g.toFixed(4)}, ${c.b.toFixed(4)})`;
+}
+
 /**
  * Prozedurales Gras auf der GPU: Halme in Entfernungsstufen, die den Spieler
  * "umwickeln" (toroidales Kacheln), mit Wind, Spieler-Verdrängung und
@@ -95,7 +111,12 @@ export class Grass {
     uFieldExtent: { value: number };
   };
 
-  constructor(scene: THREE.Scene, field: TerrainField, sunDir: THREE.Vector3) {
+  constructor(
+    scene: THREE.Scene,
+    field: TerrainField,
+    sunDir: THREE.Vector3,
+    private palette?: GrassPalette,
+  ) {
     this.shared = {
       uTime: { value: 0 },
       uCenter: { value: new THREE.Vector2() },
@@ -112,7 +133,7 @@ export class Grass {
     const own = {
       uPatch: { value: ring.patch },
       uFade: { value: new THREE.Vector4(...ring.fade) },
-      uShape: { value: new THREE.Vector2(ring.width, ring.height) },
+      uShape: { value: new THREE.Vector2(ring.width, ring.height * (this.palette?.height ?? 1)) },
     };
     const mat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
@@ -198,11 +219,11 @@ export class Grass {
           transformed.y += fld.r - 0.05;
 
           // Farbe: dunkler Ansatz, helle, warme Spitzen; folgt der Geländefarbe
-          vec3 baseA = vec3(0.018, 0.075, 0.075);
-          vec3 baseB = vec3(0.045, 0.15, 0.11);
-          vec3 tipA = vec3(0.075, 0.29, 0.24);
-          vec3 tipB = vec3(0.23, 0.45, 0.22);
-          vec3 dryTip = vec3(0.5, 0.48, 0.26);
+          vec3 baseA = ${this.palette ? glslColor(this.palette.baseA) : 'vec3(0.018, 0.075, 0.075)'};
+          vec3 baseB = ${this.palette ? glslColor(this.palette.baseB) : 'vec3(0.045, 0.15, 0.11)'};
+          vec3 tipA = ${this.palette ? glslColor(this.palette.tipA) : 'vec3(0.075, 0.29, 0.24)'};
+          vec3 tipB = ${this.palette ? glslColor(this.palette.tipB) : 'vec3(0.23, 0.45, 0.22)'};
+          vec3 dryTip = ${this.palette ? glslColor(this.palette.dry) : 'vec3(0.5, 0.48, 0.26)'};
           float v = clamp(fld.b * 1.25 - 0.1 + (aRnd - 0.5) * 0.35, 0.0, 1.0);
           vec3 tip = mix(tipA, tipB, v);
           tip = mix(tip, dryTip, clamp((fld.a - 0.55) * 2.2, 0.0, 1.0) * 0.8);

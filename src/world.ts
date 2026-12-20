@@ -7,6 +7,7 @@ import { fbm, mulberry32 } from './noise';
 import { TAU, clamp, smoothstep } from './math';
 import { makeBannerFactory, makeFlame, makeSky } from './scenery';
 import { makeGlowTexture, makeTerrainDetail } from './textures';
+import type { Realm, RealmScene } from './worlds/realm';
 
 export const MAP_RADIUS = 190;
 export const PLAY_RADIUS = 168;
@@ -21,8 +22,24 @@ const SUN_DIR = new THREE.Vector3(0.55, 0.3, -0.78).normalize();
 const FOG_COLOR = new THREE.Color(0x46689c);
 const FOG_SUN_COLOR = new THREE.Color(0xffa878);
 
+type HeightFn = (x: number, z: number) => number;
+let heightSource: HeightFn | null = null;
+let drawnSource: HeightFn | null = null;
+
+/** Andere Welten bringen ihr eigenes Gelände mit – vor allem anderen setzen. */
+export function setHeightSource(walk: HeightFn, drawn: HeightFn): void {
+  heightSource = walk;
+  drawnSource = drawn;
+}
+
+/** Sichtbare Oberfläche (auch Lava, Eis, Wasser) für Bodenmarkierungen. */
+export function drawnHeightAt(x: number, z: number): number {
+  return drawnSource ? drawnSource(x, z) : heightAt(x, z);
+}
+
 /** Geländehöhe an Weltposition (x, z). Im Zentrum exakt 0 (Steinarena). */
 export function heightAt(x: number, z: number): number {
+  if (heightSource) return heightSource(x, z);
   const r = Math.hypot(x, z);
   const arena = smoothstep(20, 46, r);
   const base =
@@ -82,7 +99,7 @@ function ditherTexture(): THREE.DataTexture {
  * Fügt einem Standard-Material weltbasierte Detailtextur (triplanar) und
  * optional Moos auf nach oben zeigenden Flächen hinzu.
  */
-function addWorldDetail(
+export function addWorldDetail(
   mat: THREE.MeshStandardMaterial,
   detail: THREE.Texture,
   opts: {
@@ -247,7 +264,7 @@ function addWorldDetail(
 }
 
 /** Verformt eine Geometrie mit Rauschen entlang der Vertex-Position (für organische Formen). */
-function jitterGeometry(geo: THREE.BufferGeometry, amount: number, seed: number, freq = 1.3): THREE.BufferGeometry {
+export function jitterGeometry(geo: THREE.BufferGeometry, amount: number, seed: number, freq = 1.3): THREE.BufferGeometry {
   const g = geo.index ? geo.toNonIndexed() : geo;
   const pos = g.attributes.position as THREE.BufferAttribute;
   // gleiche Positionen gleich verschieben, damit keine Risse entstehen
@@ -269,6 +286,7 @@ export class World {
   private grid = new Map<number, Collider[]>();
 
   readonly field: TerrainField;
+  private realmScene: RealmScene | null = null;
   private grass!: Grass;
   private ambient!: AmbientParticles;
   private detail = makeTerrainDetail();
@@ -283,7 +301,16 @@ export class World {
   private sunDir = SUN_DIR.clone();
   private time = 0;
 
-  constructor(private scene: THREE.Scene) {
+  constructor(
+    private scene: THREE.Scene,
+    realm: Realm | null = null,
+  ) {
+    if (realm) {
+      this.realmScene = realm.build({ scene, addCollider: (x, z, r, y0, y1, air) => this.addCollider(x, z, r, y0, y1, air) });
+      this.field = this.realmScene.field;
+      this.buildGrid();
+      return;
+    }
     installAtmosphericFog(this.sunDir, FOG_SUN_COLOR);
     scene.fog = new THREE.FogExp2(FOG_COLOR.getHex(), 0.0031);
     scene.background = FOG_COLOR.clone();
@@ -1093,6 +1120,7 @@ export class World {
   /** Prüft, ob eine Position frei ist (ohne den Spieler zu verschieben). */
   isFree(x: number, z: number, radius: number): boolean {
     if (Math.hypot(x, z) > PLAY_RADIUS - radius) return false;
+    if (this.realmScene?.blocked(x, z, radius)) return false;
     const cx = Math.floor(x / CELL);
     const cz = Math.floor(z / CELL);
     for (let dx = -1; dx <= 1; dx++) {
@@ -1207,6 +1235,10 @@ export class World {
   // ---------------------------------------------------------------- Update
   update(dt: number, focus: THREE.Vector3, cameraPos: THREE.Vector3): void {
     this.time += dt;
+    if (this.realmScene) {
+      this.realmScene.update(dt, focus, cameraPos);
+      return;
+    }
     const t = this.time;
     windUniforms.uWindTime.value = t;
     this.skyTime.value = t;

@@ -285,6 +285,7 @@ export class PickupManager {
           } else {
             game.healPlayer(player.stats.maxHp * o.value);
           }
+          game.relics.onPickup(game, o.kind);
           o.collectT = 0.15;
           o.mesh.visible = true;
           o.mesh.position.copy(o.pos);

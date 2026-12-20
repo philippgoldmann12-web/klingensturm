@@ -8,7 +8,12 @@ import { DIFFICULTIES, getDifficulty, setDifficulty, type Difficulty } from './d
 import { modById, type ForgeState, type ModId } from './forge';
 import { material, MATERIALS, type MatId } from './meta';
 import './forge.css';
+import './relics.css';
+import './menu.css';
+import { relicIcon } from './relicIcons';
+import { heroIcon } from './heroIcons';
 import { FIRST_SUPER_LEVEL } from './supers';
+import { currentWorld, worldDef } from './worlds/defs';
 
 type DmgKind = 'normal' | 'crit' | 'heal' | 'arrow' | 'player' | 'dot' | 'super' | 'label';
 
@@ -44,6 +49,10 @@ export class UI {
   onRestart: (() => void) | null = null;
   /** Schmiede im Hauptmenü öffnen */
   onForge: (() => void) | null = null;
+  /** Chronik im Hauptmenü öffnen */
+  onChronicle: (() => void) | null = null;
+  onHeroes: (() => void) | null = null;
+  onWorlds: (() => void) | null = null;
   /** Vom Game-Over direkt in die Schmiede */
   onRestartForge: (() => void) | null = null;
   /** Runde aus der Pause heraus abbrechen */
@@ -262,7 +271,12 @@ export class UI {
         </div>
         <div class="menu-actions">
           <button class="btn" id="btn-play"><span>Spiel starten</span><small id="play-diff"></small></button>
-          <button class="btn smith" id="btn-forge"><span class="row">${icon('ui-anvil')}Schmiede</span><small id="forge-sub">Taste F</small></button>
+          <div class="menu-tiles">
+            <button class="btn hero-btn" id="btn-heroes"><span class="row">${heroIcon('ritter')}Helden</span><small id="hero-sub">Taste H</small></button>
+            <button class="btn smith worlds-btn" id="btn-worlds" style="--w:${worldDef(currentWorld()).color}"><span class="row"><svg class="gi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><ellipse cx="12" cy="12" rx="3.8" ry="8.5"/><path d="M4 9.5h16M4 14.5h16"/></svg>Welten</span><small>${worldDef(currentWorld()).name} · R</small></button>
+            <button class="btn smith" id="btn-forge"><span class="row">${icon('ui-anvil')}Schmiede</span><small id="forge-sub">Taste F</small></button>
+            <button class="btn chronicle-btn" id="btn-chronicle"><span class="row">${relicIcon('chr-book')}Chronik</span><small id="chronicle-sub">Taste C</small></button>
+          </div>
         </div>
         <div class="controls">
           <div class="ctrl"><span class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span class="what">Bewegen</span></div>
@@ -272,6 +286,8 @@ export class UI {
           <div class="ctrl"><span class="keys"><kbd>Shift</kbd><kbd>Leertaste</kbd></span><span class="what">Ausweichen<i class="br"></i>im letzten Moment: Zeitlupe</span></div>
           <div class="ctrl"><span class="keys"><kbd>1</kbd><kbd>…</kbd><kbd>0</kbd></span><span class="what">Waffe wechseln</span></div>
           <div class="ctrl"><span class="keys"><kbd>Q</kbd></span><span class="what">Superattacke<i class="br"></i>ab Stufe ${FIRST_SUPER_LEVEL}, lädt durch Kills</span></div>
+          <div class="ctrl"><span class="keys"><kbd>E</kbd></span><span class="what">Sammeln &amp; Orte nutzen</span></div>
+          <div class="ctrl"><span class="keys"><kbd>R</kbd></span><span class="what">Fähigkeit deines Helden</span></div>
           <div class="ctrl"><span class="keys"><kbd>Esc</kbd></span><span class="what">Pause</span></div>
         </div>
         <div class="footnote">Überlebe endlose Wellen · Sammle Erfahrung · Wähle Upgrades<br>Sammle Materialien · Baue Kristalle ab · Schmiede im Hauptmenü neue Waffen<br>Alle 3 Wellen eine neue Waffe · Alle 5 Wellen ein Boss</div>
@@ -406,6 +422,9 @@ export class UI {
 
     $('btn-play').addEventListener('click', () => this.onStart?.());
     $('btn-forge').addEventListener('click', () => this.onForge?.());
+    $('btn-chronicle').addEventListener('click', () => this.onChronicle?.());
+    $('btn-heroes').addEventListener('click', () => this.onHeroes?.());
+    $('btn-worlds').addEventListener('click', () => this.onWorlds?.());
     $('btn-dead-forge').addEventListener('click', () => {
       if (this.canClick()) this.onRestartForge?.();
     });
@@ -426,6 +445,9 @@ export class UI {
       else if (e.code === 'ArrowRight' || e.code === 'KeyD') this.pickDifficulty(DIFFICULTIES[Math.min(DIFFICULTIES.length - 1, idx + 1)]);
       else if (e.code === 'Enter' || e.code === 'NumpadEnter') this.onStart?.();
       else if (e.code === 'KeyF') this.onForge?.();
+      else if (e.code === 'KeyC') this.onChronicle?.();
+      else if (e.code === 'KeyH') this.onHeroes?.();
+      else if (e.code === 'KeyR') this.onWorlds?.();
     });
     // Klick irgendwo auf den Pause-Bildschirm setzt das Spiel fort
     this.pauseScreen.addEventListener('click', () => this.onResume?.());
@@ -704,6 +726,21 @@ export class UI {
     const btn = this.root.querySelector('#btn-forge') as HTMLElement;
     btn.classList.toggle('ready', ready);
     (this.root.querySelector('#forge-sub') as HTMLElement).textContent = ready ? 'Du kannst schmieden!' : 'Taste F';
+  }
+
+  /** Hinweis am Chronik-Knopf, wenn Belohnungen bereitstehen. */
+  setChronicleHint(unclaimed: number, discovered: number, total: number): void {
+    const btn = this.root.querySelector('#btn-chronicle') as HTMLElement;
+    btn.classList.toggle('ready', unclaimed > 0);
+    (this.root.querySelector('#chronicle-sub') as HTMLElement).textContent =
+      unclaimed > 0 ? `${unclaimed} Belohnung${unclaimed > 1 ? 'en' : ''}!` : `${discovered}/${total} · Taste C`;
+  }
+
+  /** Heldenknopf: gewählter Held und Leuchtpunkt, wenn es Neues gibt. */
+  setHeroHint(ready: boolean, name: string): void {
+    const btn = this.root.querySelector('#btn-heroes') as HTMLElement;
+    btn.classList.toggle('ready', ready);
+    (this.root.querySelector('#hero-sub') as HTMLElement).textContent = `${name} · Taste H`;
   }
 
   /** In dieser Runde gesammelte Materialien. `bump` = gerade dazugekommen. */

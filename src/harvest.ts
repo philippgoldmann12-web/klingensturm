@@ -116,6 +116,8 @@ export class Harvest {
       const z = p.z + Math.sin(a) * r;
       if (!world.isFree(x, z, 1.8)) continue;
       if (this.nodes.some((n) => (n.pos.x - x) ** 2 + (n.pos.z - z) ** 2 < 49)) continue;
+      // Abstand zu den Orten der Karte
+      if (this.game.landmarks.items.some((l) => (l.pos.x - x) ** 2 + (l.pos.z - z) ** 2 < 81)) continue;
       return new THREE.Vector3(x, world.heightAt(x, z), z);
     }
     return world.findSpawnPoint(p.x, p.z, minR, minR + spread);
@@ -218,7 +220,12 @@ export class Harvest {
     return !!this.near;
   }
 
-  updateWorld(dt: number): void {
+  /** Abstand zum Vorkommen in Reichweite (für den Vorrang vor Orten) */
+  get nearDist(): number {
+    return this.near ? this.near.dist : Infinity;
+  }
+
+  updateWorld(dt: number, suppressPrompt = false): void {
     this.clock += dt;
     const game = this.game;
     const p = game.player.pos;
@@ -288,7 +295,7 @@ export class Harvest {
       }
     }
 
-    this.prompt.classList.toggle('hidden', !this.near || !playing || game.supers.active);
+    this.prompt.classList.toggle('hidden', !this.near || !playing || game.supers.active || suppressPrompt);
     if (this.near) {
       const def = material(this.near.kind);
       const html = `<kbd>E</kbd> ${def.name} ${isWood(this.near.kind) ? 'fällen' : 'abbauen'}`;

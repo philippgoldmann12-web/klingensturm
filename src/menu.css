@@ -1,0 +1,68 @@
+/*
+ * Hauptmenü: „Spiel starten" oben, darunter vier gleich große Kacheln für
+ * Held, Welt, Schmiede und Chronik. Jede bringt aus ihrer eigenen Datei nur
+ * noch die Farbe mit; Form und Maße stehen hier.
+ */
+#app .menu-actions,
+.menu-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  width: min(100%, 600px);
+}
+
+.menu-actions > #btn-play {
+  width: 100%;
+}
+
+.menu-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.menu-actions .menu-tiles > .btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: 100%;
+  min-width: 0;
+  min-height: 54px;
+  margin: 0;
+  padding: 8px 6px;
+}
+
+.menu-actions .menu-tiles > .btn .row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  white-space: nowrap;
+}
+
+.menu-actions .menu-tiles > .btn .row > svg,
+.menu-actions .menu-tiles > .btn .row > i {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.menu-actions .menu-tiles > .btn small {
+  display: block;
+  max-width: 100%;
+  font-size: 9.5px;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Steht oben rechts schon die Gegner-Vorstellung, rückt die Chronik-Meldung darunter */
+body:has(.enemy-intro.show) .chr-toast {
+  top: 250px;
+}

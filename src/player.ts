@@ -1,6 +1,9 @@
+import { arsenalHeavy, arsenalPose, quickAccent } from './arsenalMelee';
 import { Cape } from './cape';
 import * as THREE from 'three';
 import type { Game } from './game';
+import { buildHeroLook, KNIGHT_RIM, type HeroLook, type LookState } from './heroLooks';
+import type { HeroId } from './heroes';
 import type { HitKind } from './effects';
 import type { Input } from './input';
 import { angleDelta, clamp, damp, dampAngle, easeOutCubic, lerp } from './math';
@@ -34,7 +37,7 @@ const TWO_HANDED = new Set(['hammer', 'scythe', 'spear', 'dragonfang']);
 /** Anteil der vollen Spannung, den ein aufgeladener Fernkampfschuss mindestens braucht. */
 export const MIN_RANGED_CHARGE = 0.5;
 
-interface Pose {
+export interface Pose {
   ax: number;
   ay: number;
   az: number;
@@ -53,14 +56,14 @@ interface Pose {
   stance: number;
 }
 
-interface Key {
+export interface Key {
   t: number;
   p: Partial<Pose>;
   /** Ankunft an dieser Pose mit schnellem Ease-out (Schlagmoment) */
   snap?: boolean;
 }
 
-interface Attack {
+export interface Attack {
   heavy: boolean;
   style: MeleeStyle;
   kind: HeavyKind | 'quick';
@@ -197,7 +200,7 @@ export const BASE_STATS: PlayerStats = {
 
 
 /** Spezialangriffe, die keinen eigenen Schwungbogen zeichnen – nur sie bekommen die Klingenspur */
-const BLADE_TRAIL = new Set<HeavyKind | 'quick'>(['slam', 'firewave', 'frostnova', 'storm']);
+const BLADE_TRAIL = new Set<HeavyKind | 'quick'>(['chime', 'fan', 'maul', 'tide', 'slam', 'firewave', 'frostnova', 'storm']);
 
 export class Player {
   readonly group = new THREE.Group();
@@ -220,6 +223,10 @@ export class Player {
   superGlow = 0xffffff;
   /** Cheat: kein Schaden */
   god = false;
+  /** Gelände der Welt: Tempo (Wasser, Schnee), Haftung (Eis), Höhe über dem Boden (Sprungpilz) */
+  terrainSpeed = 1;
+  grip = 1;
+  lift = 0;
 
   invuln = 0;
   dashT = 0;
@@ -324,9 +331,23 @@ export class Player {
   private slopeZ = 0;
 
   private tmpMove = new THREE.Vector3();
+
+  // ---- Helden (siehe heroLooks.ts / heroKits.ts)
+  /** Aussehen des gewählten Helden; null = Stahlritter */
+  look: HeroLook | null = null;
+  private looks = new Map<HeroId, HeroLook | null>();
+  private knightParts: THREE.Object3D[] = [];
+  private scene!: THREE.Scene;
+  private lookState: LookState = { t: 0, dt: 0, speed: 0, phase: 0, showcasing: false, dashing: false, calm: true, power: 0, boost: false, charges: 0, effects: null };
+  /** Vom Helden gesetzt: Lauftempo, Angriffstempo */
+  heroSpeed = 1;
+  heroHaste = 1;
+  /** Zustand für Nebenanimationen (Glut, Sterne, Ladungen) */
+  readonly heroGauge = { power: 0, boost: false, charges: 0 };
   private tmpV = new THREE.Vector3();
 
   constructor(scene: THREE.Scene) {
+    this.scene = scene;
     this.buildMesh();
     this.initWeapons(scene);
     scene.add(this.group);
@@ -521,6 +542,11 @@ export class Player {
         .addMirrored(() => sphere(0.032, 10, 8), gold, { p: [0.175, 1.535, -0.19] }),
     );
 
+    // alles bisher Gebaute gehört zum Ritter und wird für andere Helden ausgeblendet
+    g.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh) this.knightParts.push(o);
+    });
+
     // ---- Waffenhalter (Arme drehen in der Reihenfolge Gieren → Heben → Abspreizen)
     this.armR.rotation.order = 'YXZ';
     this.armL.rotation.order = 'YXZ';
@@ -643,6 +669,62 @@ export class Player {
     return out;
   }
 
+  // -------------------------------------------------------------- Helden
+  /** Wechselt Figur, Stoff und Haltung. Waffen, Animationen und Angriffe bleiben dieselben. */
+  setHero(id: HeroId): void {
+    let look = this.looks.get(id);
+    if (look === undefined) {
+      look = buildHeroLook(id, this.joints, this.bodyMat);
+      if (look) for (const c of look.capes) this.scene.add(c.group);
+      this.looks.set(id, look);
+    }
+    for (const other of this.looks.values()) other?.setVisible(other === look);
+    for (const part of this.knightParts) part.visible = !look;
+    this.cape.group.visible = !look;
+    this.look = look;
+    this.heroSpeed = this.heroHaste = 1;
+    this.heroGauge.power = this.heroGauge.charges = 0;
+    this.heroGauge.boost = false;
+
+    const sx = look?.shoulder ?? 0.38;
+    const sy = look?.shoulderY ?? 1.45;
+    const hip = look?.hip ?? 0.135;
+    this.armR.position.set(sx, sy, 0);
+    this.armL.position.set(-sx, sy, 0);
+    this.legL.position.x = -hip;
+    this.legR.position.x = hip;
+    this.head.position.y = look?.headY ?? 1.73;
+    this.legL.rotation.z = this.legR.rotation.z = 0;
+    this.bowPivot.position.x = -(sx - 0.02);
+    this.group.scale.setScalar(look?.scale ?? 1);
+    (this.bodyMat.userData.rim as { value: THREE.Color }).value.setHex(look?.rim ?? KNIGHT_RIM).multiplyScalar(0.55);
+
+    this.group.updateMatrixWorld(true);
+    for (const c of this.capes) c.reset(this.rig.matrixWorld);
+    this.fitCape();
+  }
+
+  /** Der Stoff, den die aktuelle Figur trägt */
+  private get capes(): readonly Cape[] {
+    return this.look ? this.look.capes : [this.cape];
+  }
+
+  /** Gelenke, an denen die Heldenmodelle hängen */
+  get joints() {
+    const { rig, head, armR, foreR, armL, foreL, legL, shinL, legR, shinR, bowPivot, bowBack } = this;
+    return { rig, head, armR, foreR, armL, foreL, legL, shinL, legR, shinR, bowPivot, bowBack };
+  }
+
+  /** Ein Schlag der ausgerüsteten Waffe nur zum Ansehen (Heldenhalle) */
+  previewSwing(): void {
+    if (this.atk) return;
+    const style = this.meleeDef.melee!.style;
+    this.comboStep = (this.comboStep + 1) % 3;
+    const dur = (style === 'smash' ? 0.95 : style === 'sweep' ? 0.8 : 0.6) / Math.sqrt(this.stats.attackSpeed);
+    this.atk = newAttack(false, style, 'quick', dur, this.comboStep % 2 ? -1 : 1, this.comboStep, 1, []);
+    this.atk.finisher = this.comboStep === 2;
+  }
+
   // -------------------------------------------------------------- Logik
   update(dt: number, input: Input, game: Game): void {
     this.time += dt;
@@ -652,6 +734,7 @@ export class Player {
       this.bodyMat.emissive.setRGB(0.9 * k, 0.1 * k, 0.1 * k);
       this.bodyMat.emissiveIntensity = 1;
       this.cape.flash(k);
+      this.look?.flash(k);
     }
 
     if (this.dead) {
@@ -700,27 +783,29 @@ export class Player {
       if (blade) game.forgeMelee.sprintStart(game);
       this.ghostT = 0;
       game.audio.dash();
-      game.effects.ring(this.pos, 0x9fe8ff, 0.4, 2.3, 0.35, 0.55, true);
+      game.effects.ring(this.pos, this.look?.rim ?? 0x9fe8ff, 0.4, 2.3, 0.35, 0.55, true);
       game.effects.dust(this.pos, 7, 0.6);
       game.punch(2.2);
       if (perfect) game.onPerfectDodge();
+      game.relics.onDash(game);
       // laufende Aufladung / Angriff abbrechen (außer Spezialangriffen)
       if (!(this.atk && this.atk.heavy)) this.cancelMelee();
+      game.hero.onDash(perfect);
     }
 
     if (this.dashT > 0) {
       this.dashT -= dt;
       this.vel.set(this.dashDir.x * 27, 0, this.dashDir.z * 27);
-      game.effects.trail(this.tmpB.set(this.pos.x, this.pos.y + 0.9, this.pos.z), 0x7fdcff);
+      game.effects.trail(this.tmpB.set(this.pos.x, this.pos.y + 0.9, this.pos.z), this.look?.rim ?? 0x7fdcff);
       this.ghostT -= dt;
       if (this.ghostT <= 0) {
         this.ghostT = 0.045;
-        game.effects.afterimage(this.rig, 0x4fc8ff, 0.3);
+        game.effects.afterimage(this.rig, this.look?.rim ?? 0x4fc8ff, 0.3);
       }
     } else {
       const slow = this.bowDrawing ? 0.55 : this.attackMoveFactor();
-      const maxSpeed = stats.moveSpeed * slow;
-      const lambda = 14;
+      const maxSpeed = stats.moveSpeed * slow * this.heroSpeed * this.terrainSpeed;
+      const lambda = 14 * this.grip;
       this.vel.x = damp(this.vel.x, move.x * maxSpeed, lambda, dt);
       this.vel.z = damp(this.vel.z, move.z * maxSpeed, lambda, dt);
     }
@@ -729,7 +814,7 @@ export class Player {
     this.pos.z += this.vel.z * dt;
     this.riposteT = Math.max(0, this.riposteT - dt);
     game.world.resolve(this.pos, 0.45);
-    this.pos.y = game.world.heightAt(this.pos.x, this.pos.z);
+    this.pos.y = game.world.heightAt(this.pos.x, this.pos.z) + this.lift;
 
     // ---- Blickrichtung folgt der Kamera, beim Angriff dem Ziel
     const aim = game.aimDir;
@@ -753,7 +838,7 @@ export class Player {
       this.updateRanged(dt, input, game);
     }
     game.world.resolve(this.pos, 0.45);
-    this.pos.y = game.world.heightAt(this.pos.x, this.pos.z);
+    this.pos.y = game.world.heightAt(this.pos.x, this.pos.z) + this.lift;
 
     const w = game.world;
     this.groundY = w.heightAt(this.pos.x, this.pos.z);
@@ -779,7 +864,7 @@ export class Player {
 
   /** Nahkampftempo inklusive Mutationen */
   private get swingSpeed(): number {
-    return this.stats.attackSpeed * (this.has('gigant') ? 0.6 : 1);
+    return this.stats.attackSpeed * (this.has('gigant') ? 0.6 : 1) * this.heroHaste;
   }
 
   /** Mutationen aller Waffen (Die Schmiede) */
@@ -807,8 +892,10 @@ export class Player {
     return this.bowCharge >= MIN_RANGED_CHARGE;
   }
 
-  refundDash(): void {
+  /** Sprint sofort wieder bereit (Helden mit Ladungen erhalten eine zurück) */
+  refundDash(game?: Game): void {
     this.dashCdT = 0;
+    game?.hero.onDashRefund();
   }
 
   private get rangeBonus(): number {
@@ -930,7 +1017,7 @@ export class Player {
         if (v.y > 0.6 && v.y < 1.5 && Math.abs(v.x) < 0.42) depth = Math.max(depth, -v.z + 0.035);
       }
     });
-    this.cape.backDepth = Math.min(0.42, depth);
+    for (const c of this.capes) c.backDepth = Math.min(0.42, depth);
   }
 
   /** Wechselt auf den Inventarplatz `i` (Zahlentasten). */
@@ -961,6 +1048,14 @@ export class Player {
     this.inventory = [melee, ranged];
     this.meleeIdx = 0;
     this.rangedIdx = 1;
+    this.equipMeleeModel();
+    this.equipRangedModel();
+  }
+
+  /** Heldenwechsel mitten in der Runde: dessen Startwaffen gegen die neuen tauschen. */
+  swapWeapons(map: Record<string, string>): void {
+    this.cancelActions();
+    this.inventory = this.inventory.map((id) => map[id] ?? id);
     this.equipMeleeModel();
     this.equipRangedModel();
   }
@@ -1172,6 +1267,7 @@ export class Player {
   }
 
   private startHeavy(game: Game, charge: number): void {
+    game.relics.onAttack(game, 'melee', true);
     const def = this.meleeDef;
     const m = def.melee!;
     if (this.has('siegel')) game.forgeMelee.detonate(game);
@@ -1211,6 +1307,10 @@ export class Player {
       uppercut: [0.9, [0.3, 0.58]],
       rift: [0.7, [0.42]],
       breath: [1.4, []],
+      chime: [1.25, [0.28, 0.53, 0.78]],
+      tide: [0.89, [0.22, 0.65]],
+      fan: [0.7, [0.42]],
+      maul: [0.58, [0.44]],
     };
     const [dur, hits] = spec[m.heavy];
     const a = newAttack(true, m.style, m.heavy, this.has('gigant') ? dur * 1.3 : dur, 1, 0, scale, hits);
@@ -1374,6 +1474,7 @@ export class Player {
       game.audio.thud(1);
     }
     const m = def.melee!;
+    quickAccent(game, a);
     const fin = a.finisher;
     let range = m.range + this.rangeBonus + 0.15;
     let arcCos = Math.cos((m.arc * Math.PI) / 180);
@@ -1453,6 +1554,12 @@ export class Player {
     const fx = a.dashDir.x;
     const fz = a.dashDir.z;
     switch (a.kind) {
+      case 'chime':
+      case 'maul':
+      case 'tide':
+      case 'fan':
+        arsenalHeavy(game, a, idx);
+        break;
       case 'whirl':
       case 'chainwhirl': {
         const r = range * (a.kind === 'whirl' ? 1.65 : 2.1) * s;
@@ -1694,7 +1801,7 @@ export class Player {
     }
   }
 
-  private meleeHit(
+  meleeHit(
     game: Game,
     radius: number,
     arcCos: number,
@@ -1715,6 +1822,8 @@ export class Player {
       set?: Set<number>;
       dirX?: number;
       dirZ?: number;
+      /** Multiplikator für verwundete Gegner (Blutkrallen). */
+      execute?: number;
       /** Wiederholung durch das Schattenecho */
       ghost?: boolean;
     } = {},
@@ -1735,6 +1844,7 @@ export class Player {
     const swipe = opts.swipe ?? 1;
     let hits = 0;
     let anyCrit = false;
+    let executed = false;
     for (const e of game.enemies.list) {
       if (e.gone || opts.set?.has(e.id)) continue;
       const dx = e.pos.x - cx;
@@ -1754,7 +1864,12 @@ export class Player {
         nx /= l;
         nz /= l;
       }
-      const { crit } = this.strike(game, e, mult, nx, nz, opts.pull ? 0 : knockback, {
+      const bonus = opts.execute && e.hp < e.maxHp / 2 ? opts.execute : 1;
+      if (bonus > 1 && !opts.ghost && !executed) {
+        game.healPlayer(4);
+        executed = true;
+      }
+      const { crit } = this.strike(game, e, mult * bonus, nx, nz, opts.pull ? 0 : knockback, {
         kind,
         swipe,
         heavy,
@@ -1839,7 +1954,7 @@ export class Player {
       color: def.color,
     });
     if (m.onHit) game.applyOnHit(e, m.onHit, dmg);
-    if (this.stats.lifesteal > 0) this.heal(dmg * this.stats.lifesteal);
+    if (this.stats.lifesteal > 0 && !e.shielded) this.heal(dmg * this.stats.lifesteal);
     if (countering && !o.raw && !o.ghost) {
       e.applyStun(1.4);
       // goldenes Kreuz: die Parade sitzt
@@ -1928,7 +2043,7 @@ export class Player {
 
     if (r.charge > 0) {
       if (input.right) {
-        this.bowCharge = Math.min(1, this.bowCharge + (dt * this.stats.bowChargeSpeed) / (r.charge * (this.has('komet') ? 1.5 : 1)));
+        this.bowCharge = Math.min(1, this.bowCharge + (dt * this.stats.bowChargeSpeed * this.heroHaste) / (r.charge * (this.has('komet') ? 1.5 : 1)));
       } else {
         const canShoot = this.bowCharge >= MIN_RANGED_CHARGE;
         if (canShoot) this.fireRanged(game, this.bowCharge);
@@ -1944,7 +2059,7 @@ export class Player {
       if (this.autoT <= 0) {
         const rate = r.spinup ? lerp(r.rate ?? 6, r.spinup, this.spin) : (r.rate ?? 6);
         const slow = this.has('komet') ? 8 : this.has('mine') ? 3.5 : this.has('schild') ? 1.6 : 1;
-        this.autoT += slow / (rate * Math.sqrt(this.stats.bowChargeSpeed));
+        this.autoT += slow / (rate * Math.sqrt(this.stats.bowChargeSpeed * this.heroHaste));
         if (this.autoT < 0) this.autoT = 0;
         if (this.has('regen')) game.forgeRanged.drizzle(game, def);
         else if (!this.has('wache')) this.fireRanged(game, 0.5);
@@ -1992,6 +2107,7 @@ export class Player {
     const def = this.rangedDef;
     const r = def.ranged!;
     const full = r.charge > 0 && c >= 0.98;
+    game.relics.onAttack(game, 'ranged', full);
 
     if (this.has('wache')) {
       game.forgeRanged.plant(game, def);
@@ -2018,6 +2134,7 @@ export class Player {
 
     const origin = this.muzzlePos(r.pose);
     this.volley(game, def, c, origin, game.aimPoint, 1, true);
+    game.forgeRanged.arsenal.accent(game, def, origin, full);
 
     game.audio.bowShoot(full);
     game.shake(r.charge > 0 ? 0.1 + c * 0.24 : 0.04);
@@ -2108,14 +2225,14 @@ export class Player {
       game.projectiles.chainLightning(game, origin, first, aim, dmgBase * (crit ? stats.critMult : 1), chains, crit, def.color, r.onHit, undefined, hooks.onStrike);
       hooks.onEnd?.(end, first && !first.dead ? first : null);
     } else {
-      const spread = r.spread * (count > 1 ? 1 : 0);
+      const spread = r.spread * (count > 1 ? 1 : 0) * (def.id === 'horn' ? 1.8 - 1.6 * c : 1);
       for (let i = 0; i < count; i++) {
         const ang = count > 1 ? lerp(-spread * (count - 1) * 0.5, spread * (count - 1) * 0.5, i / (count - 1)) : (Math.random() - 0.5) * r.spread * 0.3;
         const cs = Math.cos(ang);
         const sn = Math.sin(ang);
         const d = new THREE.Vector3(dir.x * cs + dir.z * sn, dir.y, -dir.x * sn + dir.z * cs).normalize();
         const crit = Math.random() < stats.critChance + (r.onHit?.crit ?? 0);
-        game.projectiles.spawnShot({
+        game.projectiles.spawnShot(game.forgeRanged.arsenal.modify(game, def, aim, i, count, {
           kind,
           origin,
           dir: d,
@@ -2134,7 +2251,7 @@ export class Player {
           returns: r.returns,
           onHit: r.onHit,
           ...game.forgeRanged.hooks(game, def, own, i === Math.floor(count / 2), base),
-        });
+        }));
       }
     }
   }
@@ -2188,11 +2305,36 @@ export class Player {
   // ---- Schaden / Heilung / XP
   takeDamage(amount: number, game: Game, attacker?: Enemy): void {
     if (this.dead || this.invuln > 0 || this.dashT > 0 || this.god) return;
-    const dmg = Math.max(1, amount * (1 - this.stats.damageReduction));
+    let dmg = Math.max(1, amount * (1 - this.stats.damageReduction));
+    dmg = game.hero.absorb(dmg);
+    if (dmg <= 0) {
+      this.invuln = 0.45;
+      return;
+    }
+    // Relikte dürfen abfangen (Eisschild, Phönix): 0 = Treffer verpufft
+    dmg = game.relics.beforePlayerDamage(dmg, game);
+    if (dmg <= 0) return;
     this.hp -= dmg;
     this.invuln = 0.7;
     this.hurtFlash = 0.18;
     game.onPlayerHurt(dmg, attacker);
+    if (this.hp <= 0) {
+      this.hp = 0;
+      this.dead = true;
+      this.cancelActions();
+      game.onPlayerDeath();
+    }
+  }
+
+  /** Dauerschaden der Umgebung (Lava, Gift, Frost): keine Schonfrist, der Sprint trägt hindurch. */
+  erode(amount: number, game: Game): void {
+    if (this.dead || this.dashT > 0 || this.god) return;
+    const dmg = amount * (1 - this.stats.damageReduction);
+    this.hp -= dmg;
+    this.hurtFlash = 0.18;
+    game.ui.flashHit();
+    game.postfx.pulseHurt(0.35);
+    game.ui.spawnDamageText(this.tmpB.set(this.pos.x, this.pos.y + 2.25, this.pos.z), `-${Math.max(1, Math.round(dmg))}`, 'player');
     if (this.hp <= 0) {
       this.hp = 0;
       this.dead = true;
@@ -2221,7 +2363,7 @@ export class Player {
     const speed = Math.hypot(this.vel.x, this.vel.z);
     const speedFactor = clamp(speed / Math.max(1, this.stats.moveSpeed), 0, 1.35);
     const dashing = this.dashT > 0;
-    this.walkPhase += dt * (5 + speed * 1.15) * (dashing ? 0.3 : 1);
+    this.walkPhase += dt * (5 + speed * 1.15) * (dashing ? 0.3 : 1) * (this.look?.cadence ?? 1);
     const sw = Math.sin(this.walkPhase);
     const t = this.time;
 
@@ -2246,6 +2388,23 @@ export class Player {
 
     // ---- Arme, Waffen, Körperdrehung
     const pose = this.basePose(t, sw, speedFactor);
+    const look = this.look;
+    const ls = this.lookState;
+    if (look) {
+      ls.t = t;
+      ls.dt = dt;
+      ls.speed = speedFactor;
+      ls.phase = this.walkPhase;
+      ls.showcasing = this.showcasing;
+      ls.dashing = dashing;
+      ls.calm = !this.atk && !this.superPose && !this.bowDrawing && !this.swordCharging && this.throwT < 0;
+      ls.power = this.heroGauge.power;
+      ls.boost = this.heroGauge.boost;
+      ls.charges = this.heroGauge.charges;
+      ls.effects = this.showcasing ? null : game.effects;
+      look.base(pose, ls);
+      look.legs(ls);
+    }
     let trailOn = false;
     if (this.atk) {
       const res = this.attackPose(this.atk, pose);
@@ -2272,15 +2431,23 @@ export class Player {
       this.spinAngle = damp(this.spinAngle, target, 14, dt);
     }
 
-    if (this.showcasing) {
+    if (this.showcasing && look) {
+      if (!this.atk) look.showcase(pose, ls);
+    } else if (this.showcasing && !this.atk) {
       // Heldenpose: Klinge locker seitlich aufgestellt, Stand leicht geöffnet
       const br = Math.sin(t * 2.4);
       Object.assign(pose, { ax: -0.25 + br * 0.015, ay: 0, az: -0.44, f: -0.25, wx: 2.98, wz: -0.12, lax: -0.08, laz: 0.22, lf: -0.35, twist: 0.06 });
       this.legL.rotation.x = -0.06;
       this.legR.rotation.x = 0.1;
     }
-    this.legL.rotation.z = this.showcasing ? 0.09 : 0;
-    this.legR.rotation.z = this.showcasing ? -0.09 : 0;
+    if (!look) {
+      this.legL.rotation.z = this.showcasing ? 0.09 : 0;
+      this.legR.rotation.z = this.showcasing ? -0.09 : 0;
+    } else if (!this.showcasing) {
+      // Stomper spreizen die Beine selbst (look.legs), alle anderen stehen gerade
+      this.legL.rotation.z = look.stomps && !dashing ? 0.075 : 0;
+      this.legR.rotation.z = look.stomps && !dashing ? -0.075 : 0;
+    }
 
     this.armR.rotation.set(pose.ax, pose.ay, pose.az);
     this.foreR.rotation.x = pose.f;
@@ -2368,6 +2535,8 @@ export class Player {
       this.bowGlow.position.set(0, 0, r.pose === 'bow' ? 0.6 : 0);
     }
 
+    look?.update(ls);
+
     // ---- Leuchtspur
     this.group.updateMatrixWorld(true);
     this.meleeBase.getWorldPosition(this.tmpA);
@@ -2392,13 +2561,15 @@ export class Player {
     this.group.position.copy(this.pos);
     this.group.rotation.y = yaw;
     this.showcasing = true;
+    // Probeschlag der Heldenhalle (im Kampf schaltet updateMelee die Zeit weiter)
+    if (this.atk && (this.atk.t += dt) >= this.atk.dur) this.atk = null;
     this.animate(dt, game);
     this.showcasing = false;
   }
 
   private updateCape(dt: number, collide: boolean): void {
     this.group.updateMatrixWorld(true);
-    this.cape.update(dt, this.rig.matrixWorld, {
+    for (const cape of this.capes) cape.update(dt, this.rig.matrixWorld, {
       ground: this.groundY,
       slopeX: this.slopeX,
       slopeZ: this.slopeZ,
@@ -2565,6 +2736,13 @@ export class Player {
       }
     } else {
       switch (a.kind) {
+        case 'chime':
+        case 'tide':
+        case 'fan':
+        case 'maul':
+          keys = arsenalPose(a.kind);
+          trail = [0.25, 0.72];
+          break;
         case 'whirl':
         case 'reap':
         case 'chainwhirl':

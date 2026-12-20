@@ -1,3 +1,4 @@
+import { ArsenalRanged } from './arsenalRanged';
 import * as THREE from 'three';
 import type { Enemy } from './enemies';
 import type { Game } from './game';
@@ -126,6 +127,7 @@ interface Comet {
 }
 
 export class ForgeRanged {
+  readonly arsenal = new ArsenalRanged();
   private mines: Mine[] = [];
   private wards: Ward[] = [];
   private comets: Comet[] = [];
@@ -1222,6 +1224,7 @@ export class ForgeRanged {
     this.warpCd -= dt;
     this.plantCd -= dt;
     this.splitBudget = Math.min(8, this.splitBudget + dt * 16);
+    this.arsenal.update(dt, game);
     this.updateMines(dt, game);
     this.updateWards(dt, game);
     this.updateComets(dt, game);
@@ -1247,6 +1250,7 @@ export class ForgeRanged {
   }
 
   clear(): void {
+    this.arsenal.clear();
     for (const m of this.mines) {
       this.scene.remove(m.mesh);
       m.glow.material.dispose();

@@ -1,8 +1,9 @@
 import * as THREE from 'three';
+import { arsenal } from './arsenal';
 import { box, cone, cyl, ell, Kit, sphere, torus, tube, type Surf } from './models';
 
 /**
- * Waffenkatalog: 2 Startwaffen, 20 Waffen aus der Runde und 6 Schmiedewaffen.
+ * Waffenkatalog: 2 Startwaffen, 22 Waffen aus der Runde und 12 Schmiedewaffen.
  * Nahkampfwaffen liegen auf Linksklick, Fernkampfwaffen auf Rechtsklick.
  */
 
@@ -23,8 +24,13 @@ export type HeavyKind =
   | 'chainwhirl'
   | 'uppercut'
   | 'rift'
-  | 'breath';
-export type ProjKind = 'arrow' | 'bolt' | 'axe' | 'fireball' | 'shard' | 'lance' | 'javelin' | 'chakram' | 'skull' | 'crystal' | 'lightning' | 'firewave' | 'cannonball' | 'orb';
+  | 'breath'
+  | 'chime'
+  | 'tide'
+  | 'fan'
+  | 'maul';
+export type ProjKind = 'arrow' | 'bolt' | 'axe' | 'fireball' | 'shard' | 'lance' | 'javelin' | 'chakram' | 'skull' | 'crystal' | 'lightning' | 'firewave' | 'cannonball' | 'orb'
+  | 'seed' | 'feather' | 'pellet' | 'note' | 'auger';
 export type RangedPose = 'bow' | 'crossbow' | 'staff' | 'throw';
 
 export interface OnHit {
@@ -896,6 +902,7 @@ export const WEAPONS: WeaponDef[] = [
     ranged: { proj: 'orb', pose: 'staff', dmg: 17, speed: 9, count: 1, spread: 0.05, pierce: 999, charge: 0.9, chargedMult: 1.7, chargedExplode: 4.5, onHit: { slow: 0.35 } },
     build: buildFrostOrb,
   },
+  ...arsenal,
 ];
 
 export const STARTER_WEAPONS = ['sword', 'bow'];

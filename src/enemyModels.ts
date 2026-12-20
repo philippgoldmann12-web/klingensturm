@@ -21,6 +21,20 @@ import {
   type V3,
 } from './models';
 import { fbm } from './noise';
+import {
+  buildChain,
+  buildDrummer,
+  buildEye,
+  buildGoblin,
+  buildMimic,
+  buildShepherd,
+  buildSlime,
+  buildSniper,
+  buildTick,
+  buildWorm,
+  CORE_COLOR,
+  GelMaterial,
+} from './enemyModelsNew';
 
 const PI = Math.PI;
 const TAU = PI * 2;
@@ -511,6 +525,17 @@ const RIM: Record<EnemyType, [number, number]> = {
   brute: [0xffa860, 0.25],
   shooter: [0x7fe8ff, 0.35],
   boss: [0xff6a3a, 0.3],
+  tick: [0xffa04a, 0.32],
+  mimic: [0xffe08a, 0.3],
+  sniper: [0xff5a6a, 0.32],
+  slime: [0xb8ff8a, 0.45],
+  chain: [0xff8a4a, 0.28],
+  worm: [0xff5a70, 0.24],
+  drummer: [0xffa060, 0.28],
+  eye: [0xd0a0ff, 0.35],
+  shepherd: [0x8affe8, 0.38],
+  goblin: [0xffe070, 0.32],
+  wraith: [0x8affe8, 0.6],
 };
 
 function getTemplate(type: EnemyType): Template {
@@ -518,11 +543,28 @@ function getTemplate(type: EnemyType): Template {
   if (tpl) return tpl;
   const [rim, rimS] = RIM[type];
   const mat = makeCharMaterial(rim, rimS * 2.2, THREE.FrontSide, 0.5);
-  const shadow = type === 'brute' || type === 'boss';
+  const shadow = type === 'brute' || type === 'boss' || type === 'drummer' || type === 'worm' || type === 'eye';
   const R = new Rig(mat, shadow);
   const root = new THREE.Group();
   const own: THREE.Material[] = [];
-  if (type === 'grunt') buildGrunt(R, root);
+  const cc = CORE_COLOR[type];
+  const glow = cc ? new THREE.MeshStandardMaterial({ color: cc[0], emissive: cc[1], emissiveIntensity: cc[2], roughness: 0.35, metalness: 0.1 }) : null;
+  if (glow) own.push(glow);
+  if (type === 'grunt' || type === 'wraith') buildGrunt(R, root);
+  else if (type === 'tick') buildTick(R, root, glow!);
+  else if (type === 'mimic') buildMimic(R, root, glow!);
+  else if (type === 'sniper') buildSniper(R, root, glow!);
+  else if (type === 'slime') {
+    const gel = new GelMaterial();
+    own.push(gel);
+    buildSlime(R, root, glow!, gel);
+  }
+  else if (type === 'chain') buildChain(R, root);
+  else if (type === 'worm') buildWorm(R, root, glow!);
+  else if (type === 'drummer') buildDrummer(R, root, glow!);
+  else if (type === 'eye') buildEye(R, root, glow!);
+  else if (type === 'shepherd') buildShepherd(R, root, glow!);
+  else if (type === 'goblin') buildGoblin(R, root, glow!);
   else if (type === 'runner') buildRunner(R, root);
   else if (type === 'brute') buildBrute(R, root);
   else if (type === 'shooter') {

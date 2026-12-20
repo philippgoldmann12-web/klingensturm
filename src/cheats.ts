@@ -1,3 +1,4 @@
+import { icon } from './icons';
 import * as THREE from 'three';
 import type { EnemyType } from './enemies';
 import type { Game } from './game';
@@ -5,6 +6,7 @@ import { SUPERS, superById, type SuperKind } from './supers';
 import { DIFFICULTIES, difficultyById, getDifficulty, setDifficulty } from './difficulty';
 import { UPGRADES } from './upgrades';
 import { WEAPONS, weaponById } from './weapons';
+import { MODS } from './forge';
 
 /**
  * Cheat-Konsole. Öffnen: Minus, Plus, I, G und P gleichzeitig gedrückt halten.
@@ -37,7 +39,24 @@ function tokenFor(e: KeyboardEvent): Token | null {
   return null;
 }
 
-const ENEMY_TYPES: EnemyType[] = ['grunt', 'runner', 'brute', 'shooter', 'boss'];
+const ENEMY_TYPES: EnemyType[] = ['grunt', 'runner', 'brute', 'shooter', 'boss', 'tick', 'mimic', 'sniper', 'slime', 'chain', 'worm', 'drummer', 'eye', 'shepherd', 'goblin', 'wraith'];
+
+/** deutsche Namen für `spawn` */
+const ENEMY_ALIAS: Record<string, EnemyType> = {
+  zecke: 'tick',
+  gierschlund: 'mimic',
+  schütze: 'sniper',
+  schleim: 'slime',
+  kette: 'chain',
+  wurm: 'worm',
+  trommler: 'drummer',
+  auge: 'eye',
+  hirte: 'shepherd',
+  wichtel: 'goblin',
+  geist: 'wraith',
+};
+/** die zehn neuen Gegner für `spawn alle` */
+const NEW_TEN: EnemyType[] = ['tick', 'mimic', 'sniper', 'slime', 'chain', 'worm', 'drummer', 'eye', 'shepherd', 'goblin'];
 
 interface Cmd {
   names: string[];
@@ -93,6 +112,7 @@ export class CheatConsole {
           <div class="cc-group"><div class="cc-gt">Spieler</div><div class="cc-btns" data-g="player"></div></div>
           <div class="cc-group"><div class="cc-gt">Superattacken</div><div class="cc-btns" data-g="super"></div></div>
           <div class="cc-group"><div class="cc-gt">Welt & Gegner</div><div class="cc-btns" data-g="world"></div></div>
+          <div class="cc-group"><div class="cc-gt">Schmiede – Mutation auf die geführte Waffe</div><div class="cc-btns" data-g="forge"></div></div>
           <div class="cc-group"><div class="cc-gt">Waffenkammer – klicken zum Ausrüsten</div><div class="cc-armory"></div></div>
         </div>
       </div>`;
@@ -262,7 +282,7 @@ export class CheatConsole {
         : head === 'super'
           ? [...SUPERS.map((s) => s.id), 'voll', 'unendlich', 'liste']
           : head === 'spawn'
-            ? ENEMY_TYPES
+            ? [...ENEMY_TYPES, ...Object.keys(ENEMY_ALIAS), 'alle']
             : head === 'upgrade'
               ? UPGRADES.map((u) => u.id)
               : head === 'xp'
@@ -398,7 +418,7 @@ export class CheatConsole {
       {
         names: ['waffen', 'weapons', 'alle'],
         usage: 'waffen',
-        help: 'alle 22 Waffen freischalten',
+        help: `alle ${WEAPONS.length} Waffen ins Inventar legen (nur diese Runde)`,
         run: () => {
           const pl = p();
           const melee = pl.inventory[pl.meleeIdx];
@@ -417,7 +437,56 @@ export class CheatConsole {
           const id = a[0];
           if (!id || !WEAPONS.some((w) => w.id === id)) throw new Error(`Waffen: ${WEAPONS.map((w) => w.id).join(', ')}`);
           this.equipWeapon(id);
-          return `${weaponById(id).icon} ${weaponById(id).name} ausgerüstet`;
+          return `${weaponById(id).name} ausgerüstet`;
+        },
+      },
+      {
+        names: ['material', 'mats'],
+        usage: 'material [anzahl]',
+        help: 'jedes Schmiede-Material gutschreiben (dauerhaft)',
+        run: (a) => {
+          const n = Math.max(1, Math.min(9999, Math.floor(Number(a[0] ?? 100)) || 100));
+          g.meta.cheatMaterials(n);
+          return `+${n} von jedem Material in der Schmiede`;
+        },
+      },
+      {
+        names: ['freischalten', 'unlock'],
+        usage: 'freischalten',
+        help: 'alle Schmiedewaffen bauen und alles auf Stufe 5 (dauerhaft)',
+        run: () => {
+          g.meta.cheatUnlockAll();
+          return 'Schmiede komplett: alle Waffen gebaut und auf Stufe 5';
+        },
+      },
+      {
+        names: ['ader', 'kristall'],
+        usage: 'ader',
+        help: 'eine Kristallader in der Nähe erscheinen lassen',
+        run: () => (g.spawnNode(false) ? 'Kristallader aufgetaucht' : 'Es stehen schon genug Vorkommen auf der Karte'),
+      },
+      {
+        names: ['baum', 'holz'],
+        usage: 'baum',
+        help: 'einen Sonderbaum in der Nähe wachsen lassen',
+        run: () => (g.spawnNode(true) ? 'Sonderbaum gewachsen' : 'Es stehen schon genug Vorkommen auf der Karte'),
+      },
+      {
+        names: ['rune', 'mutation'],
+        usage: 'rune <id> | weg',
+        help: `Mutation auf die geführte Waffe legen: ${MODS.map((m) => m.id).join(', ')}`,
+        run: (a) => {
+          const pl = p();
+          if (a[0] === 'weg') {
+            pl.forge.reset(pl.meleeDef.id);
+            pl.forge.reset(pl.rangedDef.id);
+            return 'Beide geführten Waffen sind wieder wie neu';
+          }
+          const mod = MODS.find((m) => m.id === a[0]);
+          if (!mod) throw new Error(`Mutationen: ${MODS.map((m) => `${m.id} (${m.name})`).join(', ')}`);
+          const weapon = mod.cat === 'melee' ? pl.meleeDef : pl.rangedDef;
+          g.grantMod(weapon, mod);
+          return `${mod.name} auf ${weapon.name}`;
         },
       },
       {
@@ -442,7 +511,7 @@ export class CheatConsole {
           s.owned = id;
           s.rank = rank;
           s.charge = s.needed;
-          return `${superById(id).icon} ${superById(id).name} Stufe ${rank} – geladen, drücke Q`;
+          return `${superById(id).name} Stufe ${rank} – geladen, drücke Q`;
         },
       },
       {
@@ -457,11 +526,16 @@ export class CheatConsole {
       },
       {
         names: ['spawn'],
-        usage: 'spawn <typ> [anzahl]',
-        help: 'Gegner erschaffen: grunt, runner, brute, shooter, boss',
+        usage: 'spawn <typ|alle> [anzahl]',
+        help: 'Gegner erschaffen: grunt, runner, brute, shooter, boss, zecke, gierschlund, schütze, schleim, kette, wurm, trommler, auge, hirte, wichtel, geist – oder „alle" für je einen der zehn neuen',
         run: (a) => {
-          const t = (a[0] ?? 'grunt') as EnemyType;
-          if (!ENEMY_TYPES.includes(t)) throw new Error(`Typen: ${ENEMY_TYPES.join(', ')}`);
+          const word = (a[0] ?? 'grunt').toLowerCase();
+          if (word === 'alle') {
+            for (const type of NEW_TEN) this.hooks.spawn(type, 1);
+            return 'Je einer der zehn neuen Gegner';
+          }
+          const t = ENEMY_ALIAS[word] ?? (word as EnemyType);
+          if (!ENEMY_TYPES.includes(t)) throw new Error(`Typen: ${[...ENEMY_TYPES, ...Object.keys(ENEMY_ALIAS), 'alle'].join(', ')}`);
           const n = Math.max(1, Math.min(150, Math.round(num(a[1], t === 'boss' ? 1 : 10))));
           this.hooks.spawn(t, n);
           return `${n}× ${t}`;
@@ -494,7 +568,7 @@ export class CheatConsole {
             e.damage *= d.dmg / old.dmg;
           }
           this.game.ui.setDifficultyHud(d);
-          return `${d.icon} ${d.name} – Gegnerleben ×${d.hp}, Gegnerschaden ×${d.dmg}`;
+          return `${d.name} – Gegnerleben ×${d.hp}, Gegnerschaden ×${d.dmg}`;
         },
       },
       {
@@ -516,7 +590,7 @@ export class CheatConsole {
             p().upgrades[u.id] = (p().upgrades[u.id] ?? 0) + 1;
             u.apply(p());
           }
-          return `${u.icon} ${u.name} ×${n}`;
+          return `${u.name} ×${n}`;
         },
       },
       {
@@ -583,7 +657,7 @@ export class CheatConsole {
     add('player', 'Tempo ×1.5', 'tempo 1.5');
     add('player', 'Angriffstempo ×1.5', 'angriffstempo 1.5');
     add('player', 'Alle Waffen', 'waffen');
-    for (const s of SUPERS) add('super', `${s.icon} ${s.name}`, `super ${s.id} 3`);
+    for (const s of SUPERS) add('super', s.name, `super ${s.id} 3`);
     add('super', '⚡ Laden', 'super voll');
     add('world', 'Welle +1', `welle`);
     add('world', 'Welle 10', 'welle 10');
@@ -591,9 +665,16 @@ export class CheatConsole {
     add('world', '20 Grunts', 'spawn grunt 20');
     add('world', '5 Brutes', 'spawn brute 5');
     add('world', 'Boss', 'boss');
+    add('world', '10 neue Gegner', 'spawn alle');
     add('world', 'Alle töten', 'töten');
-    for (const d of DIFFICULTIES) add('world', `${d.icon} ${d.name}`, `schwierigkeit ${d.id}`);
+    for (const d of DIFFICULTIES) add('world', d.name, `schwierigkeit ${d.id}`);
     add('world', 'Zur Arena', 'tp 0 0');
+    add('forge', '⚒ +100 Material', 'material 100');
+    add('forge', '⚒ Alles geschmiedet', 'freischalten');
+    add('forge', '◆ Kristallader', 'ader');
+    add('forge', '♣ Sonderbaum', 'baum');
+    for (const m of MODS) add('forge', m.name, `rune ${m.id}`, `${m.cat === 'melee' ? 'Nahkampf' : 'Fernkampf'}: ${m.pitch}`);
+    add('forge', '✖ Zurücksetzen', 'rune weg');
   }
 
   /** Schalter und Waffenkammer neu zeichnen */
@@ -609,12 +690,12 @@ export class CheatConsole {
     this.armory.innerHTML = WEAPONS.map((w) => {
       const owned = pl.inventory.includes(w.id);
       const active = w.id === melee || w.id === ranged;
-      return `<button class="aw ${w.cat}${owned ? ' owned' : ''}${active ? ' active' : ''}" data-id="${w.id}" title="${w.name} – ${w.special}"><span>${w.icon}</span><em>${w.name}</em></button>`;
+      return `<button class="aw ${w.cat}${owned ? ' owned' : ''}${active ? ' active' : ''}" data-id="${w.id}" title="${w.name} – ${w.special}"><span>${icon(w.icon)}</span><em>${w.name}</em></button>`;
     }).join('');
     this.armory.querySelectorAll<HTMLButtonElement>('button').forEach((b) =>
       b.addEventListener('click', () => {
         this.equipWeapon(b.dataset.id!);
-        this.print(`${weaponById(b.dataset.id!).icon} ${weaponById(b.dataset.id!).name} ausgerüstet`, 'ok');
+        this.print(`${weaponById(b.dataset.id!).name} ausgerüstet`, 'ok');
         this.refresh();
       }),
     );

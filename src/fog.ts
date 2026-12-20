@@ -58,7 +58,7 @@ export function installAtmosphericFog(sunDir: THREE.Vector3, sunFogColor: THREE.
     float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );
   #endif
   float fogSun = pow( max( dot( fogDir, ${sun} ), 0.0 ), 7.0 );
-  vec3 fogCol = mix( fogColor, ${sunCol}, fogSun * 0.72 );
+  vec3 fogCol = mix( fogColor, ${sunCol}, fogSun * 0.6 );
   gl_FragColor.rgb = mix( gl_FragColor.rgb, fogCol, clamp( fogFactor, 0.0, 1.0 ) );
 #endif
 `;

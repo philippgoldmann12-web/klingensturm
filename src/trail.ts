@@ -150,7 +150,7 @@ export class WeaponTrail {
           this.push(this.tA, this.tB, dt * (1 - k));
         }
       }
-      // ruht die Klinge (Hitstop), keine Punkte stapeln
+      // ruht die Klinge, keine Punkte stapeln
       if (!this.hasLast || this.lastTip.distanceToSquared(tip) > 0.0004) {
         this.push(base, tip, 0);
         this.lastBase.copy(base);

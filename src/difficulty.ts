@@ -1,7 +1,7 @@
 /**
- * Schwierigkeitsstufen. Sie wirken ausschließlich auf die Gegner: mehr Leben
- * und mehr Schaden (Nahkampf, Projektile, Boss-Angriffe – alles läuft über
- * Enemy.damage). Die Wahl wird gespeichert und gilt für jeden neuen Gegner.
+ * Schwierigkeitsstufen. Gegner bekommen mehr Leben und mehr Schaden (Nahkampf,
+ * Projektile, Boss-Angriffe – alles läuft über Enemy.damage), dafür gibt es
+ * mehr Material für die Schmiede. Die Wahl wird gespeichert.
  */
 
 export type DifficultyId = 'baby' | 'breadstick' | 'normal' | 'wolfram' | 'atomic';
@@ -15,6 +15,10 @@ export interface Difficulty {
   hp: number;
   /** Multiplikator auf Gegnerschaden */
   dmg: number;
+  /** Multiplikator auf Schmiede-Material */
+  loot: number;
+  /** Zusätzliche Adern und Bäume pro Welle */
+  extraNodes: number;
   /** Bedrohungsstufe 1–5 (für die Anzeige) */
   threat: number;
   color: string;
@@ -30,10 +34,12 @@ export const DIFFICULTIES: Difficulty[] = [
     flavor: 'Die Horde kitzelt nur. Taschentücher liegen bereit.',
     hp: 0.45,
     dmg: 0.35,
+    loot: 0.7,
+    extraNodes: 0,
     threat: 1,
     color: '#ffb3d1',
     color2: '#9fd8ff',
-    icon: '😭',
+    icon: 'd-baby',
   },
   {
     id: 'breadstick',
@@ -41,10 +47,12 @@ export const DIFFICULTIES: Difficulty[] = [
     flavor: 'Knusprig, aber zerbrechlich. Wie du.',
     hp: 0.72,
     dmg: 0.65,
+    loot: 0.85,
+    extraNodes: 0,
     threat: 2,
     color: '#f2b766',
     color2: '#b8742e',
-    icon: '🥖',
+    icon: 'd-breadstick',
   },
   {
     id: 'normal',
@@ -52,10 +60,12 @@ export const DIFFICULTIES: Difficulty[] = [
     flavor: 'Die Horde, wie sie gedacht war.',
     hp: 1,
     dmg: 1,
+    loot: 1,
+    extraNodes: 1,
     threat: 3,
     color: '#e8c37a',
     color2: '#a3a9b8',
-    icon: '⚔️',
+    icon: 'd-normal',
   },
   {
     id: 'wolfram',
@@ -63,10 +73,12 @@ export const DIFFICULTIES: Difficulty[] = [
     flavor: 'Schmilzt erst bei 3422 °C. Die Gegner auch.',
     hp: 1.75,
     dmg: 1.6,
+    loot: 1.35,
+    extraNodes: 2,
     threat: 4,
     color: '#9fb4d6',
     color2: '#4d5a70',
-    icon: '⚙️',
+    icon: 'd-wolfram',
   },
   {
     id: 'atomic',
@@ -74,10 +86,12 @@ export const DIFFICULTIES: Difficulty[] = [
     flavor: 'Jeder Treffer eine Kernschmelze. Viel Glück.',
     hp: 2.8,
     dmg: 2.6,
+    loot: 1.75,
+    extraNodes: 3,
     threat: 5,
     color: '#ffdd33',
     color2: '#ff3b1f',
-    icon: '☢️',
+    icon: 'd-atomic',
   },
 ];
 

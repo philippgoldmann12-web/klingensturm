@@ -17,7 +17,7 @@ export const UPGRADES: Upgrade[] = [
     id: 'sword_dmg',
     name: 'Klingenmeister',
     desc: 'Nahkampfschaden aller Waffen +25 %',
-    icon: '⚔️',
+    icon: 'u-sword_dmg',
     rarity: 'common',
     max: 6,
     apply: (p) => {
@@ -28,7 +28,7 @@ export const UPGRADES: Upgrade[] = [
     id: 'atk_speed',
     name: 'Schnelle Hiebe',
     desc: 'Nahkampftempo +15 % – schnellere Kombos',
-    icon: '🌀',
+    icon: 'u-atk_speed',
     rarity: 'common',
     max: 5,
     apply: (p) => {
@@ -39,7 +39,7 @@ export const UPGRADES: Upgrade[] = [
     id: 'sword_range',
     name: 'Weite Klinge',
     desc: 'Nahkampfreichweite +0,5 m',
-    icon: '📏',
+    icon: 'u-sword_range',
     rarity: 'common',
     max: 4,
     apply: (p) => {
@@ -50,7 +50,7 @@ export const UPGRADES: Upgrade[] = [
     id: 'crit_chance',
     name: 'Scharfe Schneide',
     desc: 'Kritische Trefferchance +8 %',
-    icon: '🎯',
+    icon: 'u-crit_chance',
     rarity: 'common',
     max: 5,
     apply: (p) => {
@@ -61,7 +61,7 @@ export const UPGRADES: Upgrade[] = [
     id: 'crit_dmg',
     name: 'Tödlicher Hieb',
     desc: 'Kritischer Schaden +30 %',
-    icon: '💥',
+    icon: 'u-crit_dmg',
     rarity: 'rare',
     max: 5,
     apply: (p) => {
@@ -72,7 +72,7 @@ export const UPGRADES: Upgrade[] = [
     id: 'move_speed',
     name: 'Federnde Schritte',
     desc: 'Bewegungstempo +8 %',
-    icon: '👟',
+    icon: 'u-move_speed',
     rarity: 'common',
     max: 5,
     apply: (p) => {
@@ -83,7 +83,7 @@ export const UPGRADES: Upgrade[] = [
     id: 'max_hp',
     name: 'Standhaftigkeit',
     desc: 'Max. Leben +25 und heilt sofort 25 Leben',
-    icon: '❤️',
+    icon: 'u-max_hp',
     rarity: 'common',
     max: 6,
     apply: (p) => {
@@ -95,7 +95,7 @@ export const UPGRADES: Upgrade[] = [
     id: 'regen',
     name: 'Regeneration',
     desc: 'Regeneration +0,7 Leben pro Sekunde',
-    icon: '🌿',
+    icon: 'u-regen',
     rarity: 'rare',
     max: 4,
     apply: (p) => {
@@ -106,7 +106,7 @@ export const UPGRADES: Upgrade[] = [
     id: 'lifesteal',
     name: 'Lebensraub',
     desc: '4 % des verursachten Schadens werden zu Leben',
-    icon: '🩸',
+    icon: 'u-lifesteal',
     rarity: 'rare',
     max: 4,
     apply: (p) => {
@@ -117,7 +117,7 @@ export const UPGRADES: Upgrade[] = [
     id: 'bow_dmg',
     name: 'Meisterschütze',
     desc: 'Fernkampfschaden aller Waffen +28 %',
-    icon: '🏹',
+    icon: 'u-bow_dmg',
     rarity: 'common',
     max: 6,
     apply: (p) => {
@@ -128,7 +128,7 @@ export const UPGRADES: Upgrade[] = [
     id: 'bow_charge',
     name: 'Schnelle Hände',
     desc: 'Fernwaffen laden 25 % schneller (Dauerfeuer schneller)',
-    icon: '⚡',
+    icon: 'u-bow_charge',
     rarity: 'common',
     max: 4,
     apply: (p) => {
@@ -139,7 +139,7 @@ export const UPGRADES: Upgrade[] = [
     id: 'multishot',
     name: 'Mehrfachschuss',
     desc: '+1 Geschoss pro Schuss (Blitze: +1 Sprung)',
-    icon: '🎆',
+    icon: 'u-multishot',
     rarity: 'epic',
     max: 4,
     apply: (p) => {
@@ -150,7 +150,7 @@ export const UPGRADES: Upgrade[] = [
     id: 'pierce',
     name: 'Durchschlag',
     desc: 'Geschosse durchschlagen +1 Gegner',
-    icon: '➤',
+    icon: 'u-pierce',
     rarity: 'rare',
     max: 3,
     apply: (p) => {
@@ -161,7 +161,7 @@ export const UPGRADES: Upgrade[] = [
     id: 'magnet',
     name: 'Magnetismus',
     desc: 'Aufsammel-Radius +60 %',
-    icon: '🧲',
+    icon: 'u-magnet',
     rarity: 'common',
     max: 3,
     apply: (p) => {
@@ -172,7 +172,7 @@ export const UPGRADES: Upgrade[] = [
     id: 'knockback',
     name: 'Wucht',
     desc: 'Rückstoß deiner Treffer +35 %',
-    icon: '🔨',
+    icon: 'u-knockback',
     rarity: 'common',
     max: 3,
     apply: (p) => {
@@ -183,7 +183,7 @@ export const UPGRADES: Upgrade[] = [
     id: 'dash_cd',
     name: 'Schattenschritt',
     desc: 'Sprint-Abklingzeit −25 %',
-    icon: '💨',
+    icon: 'u-dash_cd',
     rarity: 'common',
     max: 3,
     apply: (p) => {
@@ -194,7 +194,7 @@ export const UPGRADES: Upgrade[] = [
     id: 'xp_gain',
     name: 'Wissbegier',
     desc: 'Erfahrung +25 %',
-    icon: '📖',
+    icon: 'u-xp_gain',
     rarity: 'common',
     max: 3,
     apply: (p) => {
@@ -205,7 +205,7 @@ export const UPGRADES: Upgrade[] = [
     id: 'armor',
     name: 'Eisenhaut',
     desc: 'Erlittener Schaden −8 %',
-    icon: '🛡️',
+    icon: 'u-armor',
     rarity: 'rare',
     max: 5,
     apply: (p) => {
@@ -218,7 +218,7 @@ const FALLBACK: Upgrade = {
   id: 'heal',
   name: 'Heiltrank',
   desc: 'Stellt 35 % des maximalen Lebens wieder her',
-  icon: '🧪',
+  icon: 'u-heal',
   rarity: 'common',
   max: 9999,
   apply: (p) => {

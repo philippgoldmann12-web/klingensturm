@@ -1,10 +1,12 @@
 import * as THREE from 'three';
 import { AmbientParticles } from './ambient';
+import { makeArenaTextures } from './arenaFloor';
 import { installAtmosphericFog } from './fog';
 import { Grass, type TerrainField } from './grass';
 import { fbm, mulberry32 } from './noise';
 import { TAU, clamp, smoothstep } from './math';
-import { makeGlowTexture, makeStoneTextures, makeTerrainDetail } from './textures';
+import { makeBannerFactory, makeFlame, makeSky } from './scenery';
+import { makeGlowTexture, makeTerrainDetail } from './textures';
 
 export const MAP_RADIUS = 190;
 export const PLAY_RADIUS = 168;
@@ -16,8 +18,8 @@ export const TERRAIN_SEG = 256;
 
 // Farbstimmung (Abenddämmerung)
 const SUN_DIR = new THREE.Vector3(0.55, 0.3, -0.78).normalize();
-const FOG_COLOR = new THREE.Color(0x6e5a78);
-const FOG_SUN_COLOR = new THREE.Color(0xf0a070);
+const FOG_COLOR = new THREE.Color(0x46689c);
+const FOG_SUN_COLOR = new THREE.Color(0xffa878);
 
 /** Geländehöhe an Weltposition (x, z). Im Zentrum exakt 0 (Steinarena). */
 export function heightAt(x: number, z: number): number {
@@ -31,7 +33,7 @@ export function heightAt(x: number, z: number): number {
   return base * arena + rim;
 }
 
-interface Collider {
+export interface Collider {
   x: number;
   z: number;
   r: number;
@@ -95,6 +97,8 @@ function addWorldDetail(
     instFade?: number;
     /** Stamm: ganze Instanz auflösen, sobald die Kamera in der Krone steckt (Höhe über dem Fuß, Radiusfaktor) */
     trunkFade?: { y: number; r: number };
+    /** Laub: unten dunkel, oben hell, Sonnensaum im Gegenlicht (halbe Höhe der Form) */
+    foliage?: number;
   },
 ): void {
   const moss = new THREE.Color(opts.mossColor ?? 0x3d5a22);
@@ -114,12 +118,14 @@ function addWorldDetail(
         varying vec3 vDW;
         varying vec3 vDN;
         ${instFade ? 'varying float vIFade;' : ''}
+        ${opts.foliage ? 'varying float vFol;' : ''}
         uniform float uWindTime;`,
       )
       .replace(
         '#include <begin_vertex>',
         /* glsl */ `#include <begin_vertex>
         {
+          ${opts.foliage ? `vFol = position.y / ${opts.foliage.toFixed(2)};` : ''}
           vec4 dwp = vec4(transformed, 1.0);
           vec3 dn = objectNormal;
           #ifdef USE_INSTANCING
@@ -175,6 +181,7 @@ function addWorldDetail(
         varying vec3 vDW;
         varying vec3 vDN;
         ${instFade ? 'varying float vIFade;' : ''}
+        ${opts.foliage ? 'varying float vFol;' : ''}
         uniform sampler2D tWDetail;
         ${fading ? 'uniform sampler2D tDither;' : ''}`,
       )
@@ -216,6 +223,7 @@ function addWorldDetail(
           vec4 t = tx * bw.x + ty * bw.y + tz * bw.z;
           float d = (t.r - 0.5) + (t.g - 0.35) * 0.6 + (t.b - 0.5) * 0.5;
           diffuseColor.rgb *= max(0.0, 1.0 + d * ${opts.strength.toFixed(4)});
+          ${opts.foliage ? `diffuseColor.rgb *= mix(vec3(0.42, 0.5, 0.82), vec3(1.5, 1.42, 1.02), smoothstep(-0.9, 1.0, vFol));` : ''}
           ${
             opts.moss
               ? `float mossT = smoothstep(0.45, 0.8, vDN.y + (t.b - 0.5) * 0.6);
@@ -224,6 +232,17 @@ function addWorldDetail(
           }
         }`,
       );
+    if (opts.foliage) {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <emissivemap_fragment>',
+        /* glsl */ `#include <emissivemap_fragment>
+        {
+          float folRim = 1.0 - clamp(abs(dot(normal, normalize(vViewPosition))), 0.0, 1.0);
+          float back = max(dot(normalize(vDW - cameraPosition), vec3(${SUN_DIR.x.toFixed(4)}, ${SUN_DIR.y.toFixed(4)}, ${SUN_DIR.z.toFixed(4)})), 0.0);
+          totalEmissiveRadiance += diffuseColor.rgb * vec3(2.2, 1.25, 0.7) * pow(folRim, 2.0) * (0.14 + back * back * 1.3) * smoothstep(-0.6, 0.9, vFol);
+        }`,
+      );
+    }
   };
 }
 
@@ -254,18 +273,19 @@ export class World {
   private ambient!: AmbientParticles;
   private detail = makeTerrainDetail();
 
-  private runeRing!: THREE.Mesh;
-  private innerRing!: THREE.Mesh;
-  private flames: { mesh: THREE.Mesh; core: THREE.Mesh; glow: THREE.Sprite; seed: number }[] = [];
+  private floorMat!: THREE.MeshStandardMaterial;
+  private flames: { glow: THREE.Sprite; seed: number }[] = [];
+  private flameTime = { value: 0 };
+  private bannerTime = { value: 0 };
   private sunLight!: THREE.DirectionalLight;
   private sky!: THREE.Mesh;
-  private skyUniforms!: { uTime: { value: number } };
+  private skyTime!: { value: number };
   private sunDir = SUN_DIR.clone();
   private time = 0;
 
   constructor(private scene: THREE.Scene) {
     installAtmosphericFog(this.sunDir, FOG_SUN_COLOR);
-    scene.fog = new THREE.FogExp2(FOG_COLOR.getHex(), 0.0042);
+    scene.fog = new THREE.FogExp2(FOG_COLOR.getHex(), 0.0031);
     scene.background = FOG_COLOR.clone();
 
     this.field = this.buildField();
@@ -320,121 +340,17 @@ export class World {
 
   // ------------------------------------------------------------- Himmel
   private buildSky(): void {
-    const geo = new THREE.SphereGeometry(1000, 48, 24);
-    this.skyUniforms = { uTime: { value: 0 } };
-    const c = (hex: number) => new THREE.Color(hex);
-    const mat = new THREE.ShaderMaterial({
-      side: THREE.BackSide,
-      depthWrite: false,
-      fog: false,
-      uniforms: {
-        ...this.skyUniforms,
-        topColor: { value: c(0x081026) },
-        midColor: { value: c(0x2b2c57) },
-        horizonCool: { value: FOG_COLOR.clone() },
-        horizonWarm: { value: FOG_SUN_COLOR.clone() },
-        sunColor: { value: c(0xffd9a8) },
-        sunDir: { value: this.sunDir.clone() },
-      },
-      vertexShader: /* glsl */ `
-        varying vec3 vDir;
-        void main() {
-          vDir = normalize(position);
-          vec4 p = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-          gl_Position = p.xyww;
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        varying vec3 vDir;
-        uniform float uTime;
-        uniform vec3 topColor;
-        uniform vec3 midColor;
-        uniform vec3 horizonCool;
-        uniform vec3 horizonWarm;
-        uniform vec3 sunColor;
-        uniform vec3 sunDir;
-
-        float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-        float noise(vec2 p) {
-          vec2 i = floor(p);
-          vec2 f = fract(p);
-          vec2 u = f * f * (3.0 - 2.0 * f);
-          return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
-                     mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
-        }
-        float fbm(vec2 p) {
-          float s = 0.0;
-          float a = 0.5;
-          for (int i = 0; i < 6; i++) {
-            s += a * noise(p);
-            p = p * 2.03 + vec2(1.7, 9.2);
-            a *= 0.5;
-          }
-          return s;
-        }
-
-        void main() {
-          vec3 d = normalize(vDir);
-          float h = d.y;
-          float sd = max(dot(d, sunDir), 0.0);
-
-          // Horizont: warm zur Sonne hin, kühl-violett gegenüber (passt zum Nebel)
-          float fogSun = pow(sd, 7.0) * 0.72;
-          vec3 horizon = mix(horizonCool, horizonWarm, fogSun);
-          vec3 col = mix(horizon, midColor, smoothstep(0.0, 0.28, h));
-          col = mix(col, topColor, smoothstep(0.22, 0.85, h));
-          // breiter warmer Schein um die Sonne
-          col += horizonWarm * pow(sd, 4.0) * 0.35 * (1.0 - smoothstep(0.0, 0.6, h));
-
-          // Sterne im Zenit
-          if (h > 0.15) {
-            vec2 sp = d.xz / (h + 0.2) * 220.0;
-            vec2 cell = floor(sp);
-            float star = hash(cell);
-            float tw = 0.6 + 0.4 * sin(uTime * (1.0 + star * 3.0) + star * 40.0);
-            float dd = length(fract(sp) - 0.5);
-            col += vec3(0.85, 0.9, 1.0) * step(0.985, star) * smoothstep(0.18, 0.0, dd) * smoothstep(0.15, 0.6, h) * tw * 0.9;
-          }
-
-          // Wolken (Schichtwolken, von der Sonne angestrahlt)
-          if (h > 0.0) {
-            vec2 cuv = d.xz / (h + 0.12) * 1.6 + vec2(uTime * 0.006, uTime * 0.002);
-            float n = fbm(cuv * 1.3);
-            float n2 = fbm(cuv * 3.1 + 4.0);
-            float cover = smoothstep(0.45, 0.9, n * 0.75 + n2 * 0.35);
-            float fade = smoothstep(0.0, 0.12, h) * (1.0 - smoothstep(0.55, 0.95, h) * 0.6);
-            float lit = pow(sd, 3.0);
-            vec3 cloudDark = vec3(0.16, 0.12, 0.2);
-            vec3 cloudLit = mix(vec3(0.75, 0.42, 0.42), vec3(1.25, 0.72, 0.42), lit);
-            float rim = smoothstep(0.2, 0.9, n2) ;
-            vec3 cc = mix(cloudDark, cloudLit, clamp(0.25 + rim * 0.6 + lit * 0.5 - h * 0.6, 0.0, 1.0));
-            col = mix(col, cc, cover * fade * 0.9);
-            // Silberrand nahe der Sonne
-            col += sunColor * cover * fade * pow(sd, 18.0) * 1.4 * (1.0 - cover);
-          }
-
-          // Sonne
-          col += sunColor * smoothstep(0.9994, 0.9997, sd) * 5.0;
-          col += sunColor * pow(sd, 350.0) * 2.5;
-          col += sunColor * pow(sd, 24.0) * 0.3;
-
-          // unter dem Horizont: Nebelfarbe
-          col = mix(horizon, col, smoothstep(-0.04, 0.02, h));
-          gl_FragColor = vec4(col, 1.0);
-        }
-      `,
-    });
-    this.sky = new THREE.Mesh(geo, mat);
-    this.sky.frustumCulled = false;
-    this.sky.renderOrder = -10;
+    const sky = makeSky(this.sunDir, FOG_COLOR, FOG_SUN_COLOR);
+    this.sky = sky.mesh;
+    this.skyTime = sky.time;
     this.scene.add(this.sky);
   }
 
-  private buildLights(): void {
-    const hemi = new THREE.HemisphereLight(0x8a9fe0, 0x3a2a24, 1.05);
+    private buildLights(): void {
+    const hemi = new THREE.HemisphereLight(0x9cbcff, 0x4a3a36, 1.2);
     this.scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight(0xffc896, 3.1);
+    const sun = new THREE.DirectionalLight(0xffcfa0, 2.9);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     sun.shadow.camera.left = -46;
@@ -445,12 +361,13 @@ export class World {
     sun.shadow.camera.far = 240;
     sun.shadow.bias = -0.0005;
     sun.shadow.normalBias = 0.04;
+    sun.shadow.radius = 3;
     this.scene.add(sun);
     this.scene.add(sun.target);
     this.sunLight = sun;
 
     // kühles Gegenlicht für Konturen
-    const rim = new THREE.DirectionalLight(0x6f7fd8, 0.7);
+    const rim = new THREE.DirectionalLight(0x5f9cff, 0.95);
     rim.position.set(-this.sunDir.x, 0.5, -this.sunDir.z);
     this.scene.add(rim);
   }
@@ -472,12 +389,12 @@ export class World {
     const nrm = geo.attributes.normal as THREE.BufferAttribute;
     const colors = new Float32Array(count * 3);
     const c = new THREE.Color();
-    const grassA = new THREE.Color(0x24401c);
-    const grassB = new THREE.Color(0x4f6e2a);
-    const dry = new THREE.Color(0x76683c);
-    const dirt = new THREE.Color(0x4a3a2a);
-    const rock = new THREE.Color(0x5b5a60);
-    const stone = new THREE.Color(0x4a463f);
+    const grassA = new THREE.Color(0x133a36);
+    const grassB = new THREE.Color(0x2c664a);
+    const dry = new THREE.Color(0x6c7444);
+    const dirt = new THREE.Color(0x3a3440);
+    const rock = new THREE.Color(0x545a74);
+    const stone = new THREE.Color(0x34384a);
     const tmp = new THREE.Color();
 
     for (let i = 0; i < count; i++) {
@@ -537,12 +454,12 @@ export class World {
             vec4 dC = texture2D(tTDetail, vTW.xz * 0.0085 + 0.11);
             float slope = 1.0 - clamp(vTN.y, 0.0, 1.0);
             float rockish = smoothstep(0.1, 0.28, slope);
-            float det = (dA.r - 0.5) * 0.5 + (dB.r - 0.5) * 0.45 + (dC.b - 0.5) * 0.55;
+            float det = (dA.r - 0.5) * 0.32 + (dB.r - 0.5) * 0.4 + (dC.b - 0.5) * 0.55;
             diffuseColor.rgb *= max(0.2, 1.0 + det);
             // Erdflecken und Steinchen
             float spots = smoothstep(0.52, 0.8, dB.g) * (1.0 - rockish);
-            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.21, 0.165, 0.11), spots * 0.45);
-            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.40, 0.38), smoothstep(0.6, 0.85, dA.g) * 0.35);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.12, 0.11, 0.14), spots * 0.3);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.3, 0.33, 0.45), smoothstep(0.62, 0.86, dA.g) * 0.22);
             // Felsschichten an Hängen
             vec4 dR = texture2D(tTDetail, vec2(vTW.x + vTW.z, vTW.y * 3.0) * 0.09);
             diffuseColor.rgb *= mix(1.0, 0.65 + dR.r * 0.7, rockish);
@@ -556,17 +473,20 @@ export class World {
 
   // ------------------------------------------------------------ Arena
   private buildArena(): void {
-    const stoneTex = makeStoneTextures();
-    const floorGeo = new THREE.CircleGeometry(ARENA_RADIUS + 2.6, 96);
+    const floorR = ARENA_RADIUS + 2.6;
+    const tex = makeArenaTextures(floorR);
+    const floorGeo = new THREE.CircleGeometry(floorR, 96);
     floorGeo.rotateX(-Math.PI / 2);
     const floorMat = new THREE.MeshStandardMaterial({
-      map: stoneTex.map,
-      normalMap: stoneTex.normal,
-      roughnessMap: stoneTex.rough,
-      normalScale: new THREE.Vector2(1.3, 1.3),
-      color: 0xc8beb0,
-      roughness: 1,
-      metalness: 0.02,
+      map: tex.map,
+      normalMap: tex.normal,
+      normalScale: new THREE.Vector2(0.9, 0.9),
+      emissiveMap: tex.glow,
+      emissive: new THREE.Color(0x4fe0d0),
+      emissiveIntensity: 0.7,
+      color: 0xe6e2e8,
+      roughness: 0.8,
+      metalness: 0.04,
     });
     // ausgefranster, zerbrochener Rand
     const detail = this.detail.detail;
@@ -592,10 +512,11 @@ export class World {
           /* glsl */ `#include <color_fragment>
           {
             float rr = length(vFW);
-            // Abnutzung zum Rand und um die Runen
-            float wear = smoothstep(${(ARENA_RADIUS - 3).toFixed(1)}, ${(ARENA_RADIUS + 2.5).toFixed(1)}, rr);
-            diffuseColor.rgb *= mix(1.0, 0.7, wear);
-            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.2, 0.26, 0.12), wear * texture2D(tFDetail, vFW * 0.15).g * 0.8);
+            float fine = texture2D(tFDetail, vFW * 0.31).r - 0.5;
+            diffuseColor.rgb *= 1.0 + fine * 0.22;
+            // zum Rand hin wächst alles zu
+            float wear = smoothstep(${(ARENA_RADIUS - 1.5).toFixed(1)}, ${(ARENA_RADIUS + 2.5).toFixed(1)}, rr);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.05, 0.13, 0.1), wear * (0.35 + texture2D(tFDetail, vFW * 0.15).g * 0.9));
           }`,
         );
     };
@@ -603,53 +524,12 @@ export class World {
     floor.position.y = 0.03;
     floor.receiveShadow = true;
     this.scene.add(floor);
-
-    // leuchtende Runenkreise (HDR-Farben -> Bloom)
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(0x62e8d0).multiplyScalar(2.2),
-      transparent: true,
-      opacity: 0.55,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    const ringGeo = new THREE.RingGeometry(12.6, 13.0, 160);
-    ringGeo.rotateX(-Math.PI / 2);
-    this.runeRing = new THREE.Mesh(ringGeo, ringMat);
-    this.runeRing.position.y = 0.075;
-    this.scene.add(this.runeRing);
-
-    const innerGeo = new THREE.RingGeometry(7.4, 7.6, 128);
-    innerGeo.rotateX(-Math.PI / 2);
-    this.innerRing = new THREE.Mesh(innerGeo, ringMat.clone());
-    this.innerRing.position.y = 0.075;
-    this.scene.add(this.innerRing);
-
-    // Runen-Zeichen auf dem Ring
-    const glyphGeo = new THREE.BoxGeometry(0.16, 0.02, 0.9);
-    const glyphMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(0x7ff5df).multiplyScalar(2.4),
-      transparent: true,
-      opacity: 0.6,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const glyphs = new THREE.InstancedMesh(glyphGeo, glyphMat, 32);
+    this.floorMat = floorMat;
     const dummy = new THREE.Object3D();
-    for (let i = 0; i < 32; i++) {
-      const a = (i / 32) * TAU;
-      const rr = i % 2 === 0 ? 10.2 : 10.2;
-      dummy.position.set(Math.cos(a) * rr, 0.07, Math.sin(a) * rr);
-      dummy.rotation.set(0, -a + (i % 4 === 1 ? Math.PI / 2 : 0), 0);
-      dummy.scale.set(1, 1, i % 2 === 0 ? 1.3 : 0.55);
-      dummy.updateMatrix();
-      glyphs.setMatrixAt(i, dummy.matrix);
-    }
-    this.scene.add(glyphs);
 
     // Kaputte Säulen (mit Kanneluren-Look durch 10-eckige Zylinder)
-    const pillarMat = new THREE.MeshStandardMaterial({ color: 0x9a9284, roughness: 0.9, metalness: 0.02 });
-    addWorldDetail(pillarMat, detail, { scale: 0.35, strength: 0.7, moss: 0.75, camFade: 2.6 });
+    const pillarMat = new THREE.MeshStandardMaterial({ color: 0x9a96a8, roughness: 0.85, metalness: 0.03 });
+    addWorldDetail(pillarMat, detail, { scale: 0.35, strength: 0.55, moss: 0.6, mossColor: 0x2c6a4a, camFade: 2.6 });
     const pillarGeo = new THREE.CylinderGeometry(0.55, 0.62, 1, 10, 4);
     pillarGeo.translate(0, 0.5, 0);
     const pillarGeoJ = jitterGeometry(pillarGeo, 0.06, 3, 2.5);
@@ -697,23 +577,34 @@ export class World {
     capMesh.receiveShadow = true;
     this.scene.add(pillars, bases, capMesh);
 
+    // Bronzeringe an den Säulen und Wappenbanner an den hohen
+    const bronze = new THREE.MeshStandardMaterial({ color: 0xc49a56, roughness: 0.4, metalness: 0.75, emissive: 0x2a1c08 });
+    const banner = makeBannerFactory(this.bannerTime);
+    const bandGeo = new THREE.CylinderGeometry(0.66, 0.66, 0.14, 12);
+    const rodGeo = new THREE.CylinderGeometry(0.045, 0.045, 1.35, 6).rotateZ(Math.PI / 2);
+    for (let i = 0; i < 10; i++) {
+      const h = heights[i];
+      if (h < 2.5) continue;
+      const a = (i / 10) * TAU + 0.32;
+      const x = Math.cos(a) * 18.6;
+      const z = Math.sin(a) * 18.6;
+      const gy = heightAt(x, z);
+      for (const y of [0.62, h - 0.1]) {
+        const band = new THREE.Mesh(bandGeo, bronze);
+        band.position.set(x, gy + y, z);
+        this.scene.add(band);
+      }
+      if (h < 3.5) continue;
+      const holder = new THREE.Group();
+      holder.position.set(Math.cos(a) * 17.75, gy + h - 0.15, Math.sin(a) * 17.75);
+      holder.rotation.y = Math.atan2(-Math.cos(a), -Math.sin(a));
+      holder.add(new THREE.Mesh(rodGeo, bronze), banner(1.1, Math.min(2.7, h - 1.3)));
+      this.scene.add(holder);
+    }
+
     // Feuerschalen
-    const bowlMat = new THREE.MeshStandardMaterial({ color: 0x4a463f, roughness: 0.55, metalness: 0.6 });
+    const bowlMat = new THREE.MeshStandardMaterial({ color: 0x3f4258, roughness: 0.45, metalness: 0.7 });
     addWorldDetail(bowlMat, detail, { scale: 0.45, strength: 0.45, camFade: 1.6 });
-    const flameMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(0xff7a2a).multiplyScalar(2.2),
-      transparent: true,
-      opacity: 0.85,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const coreMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(0xffd27a).multiplyScalar(3),
-      transparent: true,
-      opacity: 0.9,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
     const glowTex = makeGlowTexture();
     for (let i = 0; i < 4; i++) {
       const a = (i / 4) * TAU + Math.PI / 4;
@@ -733,17 +624,16 @@ export class World {
       );
       coals.position.y = 1.1;
       for (const m of [stem, foot, dish]) m.castShadow = true;
-      bowl.add(stem, foot, dish, coals);
+      const rimRing = new THREE.Mesh(new THREE.TorusGeometry(0.66, 0.055, 8, 24).rotateX(Math.PI / 2), bronze);
+      rimRing.position.y = 1.19;
+      bowl.add(stem, foot, dish, coals, rimRing);
       bowl.position.set(x, 0, z);
       this.scene.add(bowl);
       this.addCollider(x, z, 0.55, heightAt(x, z) - 0.4, heightAt(x, z) + 1.45);
 
-      const flame = new THREE.Mesh(new THREE.ConeGeometry(0.42, 1.25, 8, 1, true), flameMat.clone());
-      flame.position.set(x, 1.72, z);
+      const flame = makeFlame(1.15, 1.75, i * 3.1 + 1, this.flameTime);
+      flame.position.set(x, 1.1, z);
       this.scene.add(flame);
-      const core = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.7, 8, 1, true), coreMat.clone());
-      core.position.set(x, 1.5, z);
-      this.scene.add(core);
 
       const glow = new THREE.Sprite(
         new THREE.SpriteMaterial({
@@ -752,13 +642,13 @@ export class World {
           blending: THREE.AdditiveBlending,
           depthWrite: false,
           transparent: true,
-          opacity: 0.75,
+          opacity: 0.4,
         }),
       );
       glow.position.set(x, 1.8, z);
-      glow.scale.setScalar(6);
+      glow.scale.setScalar(4.6);
       this.scene.add(glow);
-      this.flames.push({ mesh: flame, core, glow, seed: i * 1.7 + 0.4 });
+      this.flames.push({ glow, seed: i * 1.7 + 0.4 });
     }
   }
 
@@ -824,7 +714,7 @@ export class World {
     }
 
     const dummy = new THREE.Object3D();
-    const barkOpts = { scale: 0.9, strength: 1.1, moss: 0.35, mossColor: 0x2f4a1c, camFade: 2.4 };
+    const barkOpts = { scale: 0.9, strength: 0.9, moss: 0.35, mossColor: 0x1f5040, camFade: 2.4 };
     const pineBarkMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1 });
     addWorldDetail(pineBarkMat, detail, { ...barkOpts, trunkFade: { y: 3.9, r: 3.0 } });
     const oakBarkMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1 });
@@ -846,9 +736,9 @@ export class World {
     ];
     const needleGeo = jitterGeometry(new THREE.ConeGeometry(1, 2.4, 10, 3), 0.18, 17, 1.6);
     const needleMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true });
-    addWorldDetail(needleMat, detail, { scale: 0.6, strength: 0.6, sway: 0.0045, instFade: 1.7 });
+    addWorldDetail(needleMat, detail, { scale: 0.6, strength: 0.45, sway: 0.0045, instFade: 1.7, camFade: 5, foliage: 1.2 });
     const needles = new THREE.InstancedMesh(needleGeo, needleMat, pines.length * pineLayers.length);
-    const pinePalette = [0x1c3a26, 0x234530, 0x2c5232, 0x1f3f2e, 0x31573a];
+    const pinePalette = [0x124a48, 0x165650, 0x1d6256, 0x143f52, 0x23705a];
 
     const col = new THREE.Color();
     let ni = 0;
@@ -858,7 +748,7 @@ export class World {
       dummy.scale.setScalar(t.s);
       dummy.updateMatrix();
       pineTrunks.setMatrixAt(i, dummy.matrix);
-      pineTrunks.setColorAt(i, col.setHex(0x4a3426).multiplyScalar(0.8 + rng() * 0.4));
+      pineTrunks.setColorAt(i, col.setHex(0x3e3038).multiplyScalar(0.8 + rng() * 0.4));
       const base = pinePalette[Math.floor(rng() * pinePalette.length)];
       pineLayers.forEach((l, li) => {
         dummy.position.set(t.x + t.leanX * l.y * t.s, t.y + l.y * t.s, t.z + t.leanZ * l.y * t.s);
@@ -878,10 +768,10 @@ export class World {
     const oakTrunks = new THREE.InstancedMesh(jitterGeometry(oakTrunkGeo, 0.1, 9, 2.2), oakBarkMat, oaks.length);
     const blobGeo = jitterGeometry(new THREE.IcosahedronGeometry(1, 2), 0.32, 23, 1.4);
     const leafMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, flatShading: true });
-    addWorldDetail(leafMat, detail, { scale: 0.7, strength: 0.7, sway: 0.006, instFade: 1.45 });
+    addWorldDetail(leafMat, detail, { scale: 0.7, strength: 0.45, sway: 0.006, instFade: 1.45, camFade: 5, foliage: 1.1 });
     const blobsPer = 5;
     const leaves = new THREE.InstancedMesh(blobGeo, leafMat, oaks.length * blobsPer);
-    const oakPalette = [0x2e5426, 0x3b6a2c, 0x4a7a30, 0x56762c, 0x6d7a2a, 0x9a6a24, 0xa44a22, 0xb88a2a];
+    const oakPalette = [0x1c6650, 0x277a52, 0x368a52, 0x4a8a44, 0x1f7468, 0xd8982e, 0xc65430, 0xd8749c];
     let bi = 0;
     oaks.forEach((t, i) => {
       dummy.position.set(t.x, t.y - 0.1, t.z);
@@ -889,7 +779,7 @@ export class World {
       dummy.scale.setScalar(t.s);
       dummy.updateMatrix();
       oakTrunks.setMatrixAt(i, dummy.matrix);
-      oakTrunks.setColorAt(i, col.setHex(0x3e2e24).multiplyScalar(0.8 + rng() * 0.4));
+      oakTrunks.setColorAt(i, col.setHex(0x3a2c34).multiplyScalar(0.8 + rng() * 0.4));
       // überwiegend grün, ab und zu herbstlich
       const autumn = rng() < 0.28;
       const base = autumn ? oakPalette[5 + Math.floor(rng() * 3)] : oakPalette[Math.floor(rng() * 5)];
@@ -921,7 +811,7 @@ export class World {
     // ---- Büsche (ohne Kollision)
     const bushGeo = jitterGeometry(new THREE.IcosahedronGeometry(1, 1), 0.25, 31, 1.7);
     const bushMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true });
-    addWorldDetail(bushMat, detail, { scale: 0.8, strength: 0.6, sway: 0.05, instFade: 1.35, camFade: 1.2 });
+    addWorldDetail(bushMat, detail, { scale: 0.8, strength: 0.45, sway: 0.05, instFade: 1.35, camFade: 1.2, foliage: 1.1 });
     const BUSHES = 420;
     const bushes = new THREE.InstancedMesh(bushGeo, bushMat, BUSHES);
     let bn = 0;
@@ -941,7 +831,7 @@ export class World {
       dummy.scale.set(s * (1 + rng() * 0.6), s * (0.65 + rng() * 0.3), s * (1 + rng() * 0.6));
       dummy.updateMatrix();
       bushes.setMatrixAt(bn, dummy.matrix);
-      bushes.setColorAt(bn, col.setHex(rng() < 0.15 ? 0x6a5a22 : rng() < 0.5 ? 0x2d4d22 : 0x3e5f26).multiplyScalar(0.8 + rng() * 0.35));
+      bushes.setColorAt(bn, col.setHex(rng() < 0.12 ? 0x8a6c30 : rng() < 0.5 ? 0x1a5546 : 0x2c6e48).multiplyScalar(0.8 + rng() * 0.35));
       bn++;
     }
     bushes.count = bn;
@@ -984,7 +874,7 @@ export class World {
     }
     const rockGeo = jitterGeometry(new THREE.IcosahedronGeometry(1, 2), 0.38, 41, 1.1);
     const rockMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92, flatShading: true });
-    addWorldDetail(rockMat, detail, { scale: 0.45, strength: 0.9, moss: 0.85, camFade: 2.2 });
+    addWorldDetail(rockMat, detail, { scale: 0.45, strength: 0.7, moss: 0.85, mossColor: 0x2c6a4a, camFade: 2.2 });
     const rockMesh = new THREE.InstancedMesh(rockGeo, rockMat, rocks.length);
     rockMesh.castShadow = true;
     rockMesh.receiveShadow = true;
@@ -994,7 +884,7 @@ export class World {
       dummy.scale.set(r.sx, r.sy, r.sz);
       dummy.updateMatrix();
       rockMesh.setMatrixAt(i, dummy.matrix);
-      rockMesh.setColorAt(i, col.setHex(rng() < 0.5 ? 0x6d6c70 : 0x77706a).multiplyScalar(0.75 + rng() * 0.4));
+      rockMesh.setColorAt(i, col.setHex(rng() < 0.5 ? 0x5c6282 : 0x6a6a86).multiplyScalar(0.75 + rng() * 0.4));
     });
     this.scene.add(rockMesh);
 
@@ -1017,7 +907,7 @@ export class World {
       dummy.scale.set(s * (0.6 + rng() * 1.2), s * 0.7, s * (0.6 + rng() * 1.1));
       dummy.updateMatrix();
       rubble.setMatrixAt(i, dummy.matrix);
-      rubble.setColorAt(i, col.setHex(0x8a8478).multiplyScalar(0.75 + rng() * 0.35));
+      rubble.setColorAt(i, col.setHex(0x727896).multiplyScalar(0.75 + rng() * 0.35));
     }
     this.scene.add(rubble);
   }
@@ -1025,11 +915,11 @@ export class World {
   // ------------------------------------------------------------ Blumen
   private buildFlowers(): void {
     const rng = mulberry32(777);
-    const FLOWERS = 1400;
+    const FLOWERS = 900;
     const fGeo = new THREE.IcosahedronGeometry(0.07, 0);
-    const fMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6, emissive: 0x1a1410 });
+    const fMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6, emissive: 0x141a2c });
     const flowers = new THREE.InstancedMesh(fGeo, fMat, FLOWERS);
-    const fPal = [0xf5e6a4, 0xe7a3cc, 0xa8c8ff, 0xfff6e8, 0xf0b46a, 0xd86a8a];
+    const fPal = [0xf5e6a4, 0x9ab8ff, 0xa8e8ff, 0xfff6e8, 0xc9a0ff, 0x8ff0d8];
     const dummy = new THREE.Object3D();
     const col = new THREE.Color();
     let n = 0;
@@ -1069,9 +959,9 @@ export class World {
     const verts: number[] = [];
     const colors: number[] = [];
     const index: number[] = [];
-    const rock = new THREE.Color(0x2b2838);
-    const rockLit = new THREE.Color(0x4a3c48);
-    const snow = new THREE.Color(0xb8aec4);
+    const rock = new THREE.Color(0x172348);
+    const rockLit = new THREE.Color(0x465086);
+    const snow = new THREE.Color(0xdfe6ff);
     const c = new THREE.Color();
     const ridge = (x: number, z: number) => {
       let s = 0;
@@ -1132,6 +1022,26 @@ export class World {
 
   private addCollider(x: number, z: number, r: number, y0 = -Infinity, y1 = Infinity, air = false): void {
     this.colliders.push({ x, z, r, y0, y1, air });
+  }
+
+  /** Hindernis, das erst während der Runde entsteht (Sonderbäume). */
+  addObstacle(x: number, z: number, r: number, y0: number, y1: number): Collider {
+    const c: Collider = { x, z, r, y0, y1, air: false };
+    this.colliders.push(c);
+    const key = this.cellKey(Math.floor(x / CELL), Math.floor(z / CELL));
+    const arr = this.grid.get(key);
+    if (arr) arr.push(c);
+    else this.grid.set(key, [c]);
+    return c;
+  }
+
+  removeObstacle(c: Collider): void {
+    const drop = (arr?: Collider[]) => {
+      const i = arr?.indexOf(c) ?? -1;
+      if (i >= 0) arr!.splice(i, 1);
+    };
+    drop(this.colliders);
+    drop(this.grid.get(this.cellKey(Math.floor(c.x / CELL), Math.floor(c.z / CELL))));
   }
 
   private buildGrid(): void {
@@ -1299,7 +1209,9 @@ export class World {
     this.time += dt;
     const t = this.time;
     windUniforms.uWindTime.value = t;
-    this.skyUniforms.uTime.value = t;
+    this.skyTime.value = t;
+    this.flameTime.value = t;
+    this.bannerTime.value = t;
 
     // Sonne & Schatten folgen dem Fokus; auf Texel einrasten gegen Flimmern
     const sun = this.sunLight;
@@ -1314,22 +1226,14 @@ export class World {
     this.grass.update(dt, focus, focus);
     this.ambient.update(dt, cameraPos);
 
-    // Runen pulsieren
-    const pulse = 0.42 + Math.sin(t * 1.4) * 0.13;
-    (this.runeRing.material as THREE.MeshBasicMaterial).opacity = pulse;
-    (this.innerRing.material as THREE.MeshBasicMaterial).opacity = pulse * 0.62;
-    this.runeRing.rotation.y = t * 0.06;
-    this.innerRing.rotation.y = -t * 0.09;
+    // Runen atmen
+    this.floorMat.emissiveIntensity = 0.62 + Math.sin(t * 1.3) * 0.18;
 
-    // Flammen flackern
+    // Feuerschein flackert
     for (const f of this.flames) {
       const n = Math.sin(t * 11 + f.seed) * 0.5 + Math.sin(t * 17.3 + f.seed * 2.1) * 0.3 + Math.sin(t * 5.1 + f.seed) * 0.2;
-      f.mesh.scale.set(1 + n * 0.12, 1 + n * 0.3, 1 + n * 0.12);
-      f.mesh.rotation.y = t * 2 + f.seed;
-      f.core.scale.set(1 - n * 0.1, 1 + n * 0.2, 1 - n * 0.1);
-      (f.mesh.material as THREE.MeshBasicMaterial).opacity = 0.7 + n * 0.15;
-      f.glow.scale.setScalar(5.6 + n * 0.7);
-      (f.glow.material as THREE.SpriteMaterial).opacity = 0.6 + n * 0.15;
+      f.glow.scale.setScalar(4.4 + n * 0.5);
+      (f.glow.material as THREE.SpriteMaterial).opacity = 0.36 + n * 0.09;
     }
   }
 }

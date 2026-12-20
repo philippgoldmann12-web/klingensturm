@@ -1,24 +1,35 @@
 import * as THREE from 'three';
+import { warmupGroup } from './vfx/magic';
+import { makeCharMaterial } from './models';
 import { AudioSys } from './audio';
 import { CameraRig } from './camera';
 import { CheatConsole } from './cheats';
 import { Effects, type HitKind } from './effects';
-import { EnemyManager, pickEnemyType, type Enemy, type EnemyType } from './enemies';
+import { PlayerFooting } from './footing';
+import { EnemyManager, NEW_ENEMY_TABLE, pickEnemyType, type Enemy, type EnemyType, type SpawnOpts } from './enemies';
+import { ENEMY_INFO } from './enemyAI';
 import { Input } from './input';
+import { type ModDef } from './forge';
+import { ForgeMelee } from './forgeMelee';
+import { ForgeRanged } from './forgeRanged';
+import { ForgeScreen } from './forgeScreen';
+import { dropYield, Meta, type MatId } from './meta';
+import { Harvest } from './harvest';
+import { getDifficulty } from './difficulty';
 import { clamp, damp, pick } from './math';
 import { PickupManager } from './pickups';
 import { PostFX } from './postfx';
 import { Player } from './player';
 import { ProjectileManager } from './projectiles';
-import { rollSupers, SUPERS, SuperSystem, superById, type SuperDef } from './supers';
+import { FIRST_SUPER_LEVEL, isSuperLevel, rollSupers, SUPERS, SuperSystem, superById, type SuperDef } from './supers';
 import { makeGlowTexture } from './textures';
 import { TimeControl } from './time';
 import { UI } from './ui';
 import { rollUpgrades, type Upgrade } from './upgrades';
-import { rollWeapons, weaponById, type OnHit, type WeaponDef } from './weapons';
+import { rollWeapons, WEAPONS, weaponById, type OnHit, type WeaponDef } from './weapons';
 import { World } from './world';
 
-export type GameState = 'menu' | 'playing' | 'paused' | 'levelup' | 'weaponpick' | 'superpick' | 'console' | 'dead';
+export type GameState = 'menu' | 'playing' | 'paused' | 'levelup' | 'weaponpick' | 'superpick' | 'mining' | 'console' | 'dead';
 type WaveState = 'idle' | 'intermission' | 'spawning' | 'fighting';
 
 /** Wie sich ein Treffer anfühlt und aussieht. */
@@ -32,6 +43,8 @@ export interface HitOpts {
   /** wirft den Gegner in die Luft */
   launch?: number;
   heavy?: boolean;
+  /** Schaden kommt schon von der Seelenfessel – nicht erneut weiterreichen */
+  bonded?: boolean;
 }
 
 const COMBO_WINDOW = 2.8;
@@ -46,10 +59,14 @@ const BOSS_NAMES = [
 ];
 
 const SENSITIVITY = 0.0022;
+/** Blickrichtung der Menükamera (vom Ritter aus gesehen). */
+const MENU_AZIMUTH = -1.38;
 /** Neigung: positiv = nach unten schauen, negativ = nach oben. */
 const PITCH_MIN = -0.62;
 const PITCH_MAX = 1.05;
 const AIM_RANGE = 170;
+/** Von hier aus nach dem Neuladen direkt in die Schmiede */
+const FORGE_FLAG = 'klingensturm.openForge';
 
 export class Game {
   readonly renderer: THREE.WebGLRenderer;
@@ -66,7 +83,16 @@ export class Game {
   readonly ui: UI;
   readonly postfx: PostFX;
   readonly supers: SuperSystem;
+  readonly forgeMelee: ForgeMelee;
+  readonly forgeRanged: ForgeRanged;
   readonly cheats: CheatConsole;
+  /** Dauerhafter Fortschritt: Materialien, Waffen, Stufen */
+  readonly meta = new Meta();
+  private readonly harvest: Harvest;
+  private readonly smithy: ForgeScreen;
+  /** In dieser Runde gesammelt */
+  private runLoot: Partial<Record<MatId, number>> = {};
+  private readonly footing: PlayerFooting;
   private consolePrev: GameState | null = null;
 
   state: GameState = 'menu';
@@ -97,6 +123,10 @@ export class Game {
   private spawnQueue: { type: EnemyType; t: number }[] = [];
   private waveClock = 0;
   private boss: Enemy | null = null;
+  /** schon vorgestellte neue Gegner */
+  private seenTypes = new Set<EnemyType>();
+  /** frische Gräber für den Seelenhirten */
+  private soulSites: { x: number; z: number; t: number }[] = [];
   private bossName = '';
   private pendingWeaponPick = false;
   private pendingSuperPick = false;
@@ -105,6 +135,8 @@ export class Game {
   private modalT = 0;
 
   private menuTime = 0;
+  private warmup: THREE.Group | null = null;
+  private warmupFrames = 0;
   private deadT = 0;
   private deathShown = false;
   private lastDieSound = 0;
@@ -138,14 +170,26 @@ export class Game {
     this.input = new Input(this.renderer.domElement);
     this.ui = new UI();
     this.effects = new Effects(this.scene);
+    this.effects.ribbons.camera = this.camera;
+    this.warmup = warmupGroup();
+    this.scene.add(this.warmup);
+    // Waffenkopien (Wachposten) nutzen die beidseitige Figurenvariante
+    const twoSided = new THREE.Mesh(new THREE.OctahedronGeometry(1), makeCharMaterial(0xffffff, 0.9, THREE.DoubleSide, 0.45));
+    twoSided.frustumCulled = false;
+    this.warmup.add(twoSided);
     this.effects.onShockwave = (p, strength, size) => this.postfx.shockwave(p, strength, size);
     this.world = new World(this.scene);
+    this.footing = new PlayerFooting(this.scene);
     this.player = new Player(this.scene);
     this.enemies = new EnemyManager(this.scene, this.world);
     this.projectiles = new ProjectileManager(this.scene, makeGlowTexture());
     this.pickups = new PickupManager(this.scene);
     this.postfx = new PostFX(this.renderer, this.scene, this.camera);
     this.supers = new SuperSystem(this.scene);
+    this.forgeMelee = new ForgeMelee(this.scene);
+    // Felszacken des Erdspalters ebenfalls vorab übersetzen
+    this.warmup.add(this.forgeMelee.warmupMesh());
+    this.forgeRanged = new ForgeRanged(this.scene);
     this.cheats = new CheatConsole(this, {
       open: () => this.openConsole(),
       close: () => this.closeConsole(),
@@ -155,7 +199,8 @@ export class Game {
       },
       spawn: (type, count) => {
         if (type === 'boss' && !this.bossName) this.bossName = pick(BOSS_NAMES);
-        for (let i = 0; i < count; i++) this.doSpawn(type);
+        // ohne Wellen-Obergrenze: die Konsole darf alles
+        for (let i = 0; i < count; i++) this.doSpawn(type, false);
       },
       killAll: () => {
         let n = 0;
@@ -178,7 +223,25 @@ export class Game {
       },
     });
 
+    this.harvest = new Harvest(this);
+    this.warmup.add(this.harvest.warmup());
+    this.player.levelMult = (id) => this.meta.damageMult(id);
+    this.smithy = new ForgeScreen(this.meta, this.audio, () => this.closeSmithy());
+
     // ---- UI-Callbacks
+    this.ui.onForge = () => this.openSmithy();
+    this.ui.onRestartForge = () => {
+      try {
+        window.sessionStorage.setItem(FORGE_FLAG, '1');
+      } catch {
+        /* dann eben über das Hauptmenü */
+      }
+      window.location.reload();
+    };
+    this.ui.onQuit = () => {
+      this.meta.flush();
+      window.location.reload();
+    };
     this.ui.onStart = () => this.startGame();
     this.ui.onDifficulty = (d) => {
       this.audio.start();
@@ -208,8 +271,121 @@ export class Game {
       }
     });
 
+    this.applyLoadout();
+    this.ui.setForgeHint(this.meta.hasAction());
+    try {
+      if (window.sessionStorage.getItem(FORGE_FLAG)) {
+        window.sessionStorage.removeItem(FORGE_FLAG);
+        this.openSmithy();
+      }
+    } catch {
+      /* ohne Sitzungsspeicher bleibt das Hauptmenü */
+    }
+
     this.lastTime = performance.now();
     requestAnimationFrame(this.frame);
+  }
+
+  // ------------------------------------------------------------ Schmiede & Beute
+  /** Startwaffen und ihre Mutationen aus der Schmiede übernehmen. */
+  private applyLoadout(): void {
+    this.player.forge.load(WEAPONS.filter((w) => this.meta.isUnlocked(w.id)).map((w) => [w.id, this.meta.mods(w.id)]));
+    this.player.resetLoadout(this.meta.melee, this.meta.ranged);
+  }
+
+  private openSmithy(): void {
+    if (this.state !== 'menu' || this.lockPurpose || this.smithy.isOpen) return;
+    this.audio.start();
+    this.audio.uiClick();
+    this.ui.hideStart();
+    this.smithy.open();
+  }
+
+  private closeSmithy(): void {
+    this.applyLoadout();
+    this.ui.setForgeHint(this.meta.hasAction());
+    this.ui.showStart();
+  }
+
+  /** Für die Cheat-Konsole */
+  spawnNode(wood: boolean): boolean {
+    return this.harvest.spawnOne(wood);
+  }
+
+  /** Material gutschreiben – sofort dauerhaft, auch wenn man danach fällt. */
+  collectMaterial(id: MatId, n: number): void {
+    this.meta.gain(id, n);
+    this.runLoot[id] = (this.runLoot[id] ?? 0) + n;
+    this.ui.setLoot(this.runLoot, id);
+    this.audio.material(id !== 'stahl');
+  }
+
+  private dropLoot(e: Enemy): void {
+    const diff = getDifficulty();
+    const mult = dropYield(this.wave, diff.loot);
+    // Nachkommastellen werden zur Chance auf ein Stück mehr
+    const drop = (id: MatId, amount: number, chance = 1) => {
+      if (Math.random() >= chance) return;
+      const n = amount * mult;
+      const whole = Math.floor(n) + (Math.random() < n % 1 ? 1 : 0);
+      if (whole > 0) this.pickups.spawnLoot(e.pos, id, whole);
+    };
+    switch (e.type) {
+      case 'boss':
+        drop('stahl', 12);
+        drop('glas', 4);
+        // spätere Bosse und harte Stufen tragen mehr Kerne
+        this.pickups.spawnLoot(e.pos, 'kern', Math.max(1, Math.floor(this.wave / 5)) + (diff.threat >= 4 ? 1 : 0));
+        break;
+      case 'goblin':
+        drop('stahl', 8);
+        drop('glas', 4);
+        break;
+      case 'brute':
+        drop('stahl', 2);
+        drop('glas', 1, 0.35);
+        break;
+      case 'grunt':
+      case 'runner':
+        drop('stahl', 1, 0.28);
+        break;
+      case 'tick':
+      case 'wraith':
+        drop('stahl', 1, 0.08);
+        break;
+      default:
+        drop('stahl', 1, 0.7);
+        drop('glas', 1, 0.25);
+        break;
+    }
+  }
+
+  private startMining(): void {
+    // eine laufende Superattacke erst zu Ende spielen
+    if (this.state !== 'playing' || this.lockPurpose || this.supers.active) return;
+    if (!this.harvest.open((aborted) => this.endMining(aborted))) return;
+    this.state = 'mining';
+    this.player.cancelActions();
+    this.ui.setCharge('none', 0);
+    this.ui.showHud(false);
+    this.input.unlock();
+    this.audio.uiClick();
+  }
+
+  private endMining(viaEscape: boolean): void {
+    if (this.state !== 'mining') return;
+    this.ui.showHud(true);
+    // die Taste, die das Minispiel geschlossen hat, darf nicht ins Spiel durchschlagen
+    this.input.endFrame();
+    // kurz unverwundbar, damit der Wiedereinstieg fair ist
+    this.player.invuln = Math.max(this.player.invuln, 1);
+    if (viaEscape && !this.input.allowUnlocked) {
+      // Esc zählt nicht als Nutzeraktion – über das Pausenmenü zurück
+      this.state = 'paused';
+      this.ui.showPause(true);
+    } else {
+      this.requestLock('continue');
+    }
   }
 
   private onResize(): void {
@@ -268,7 +444,7 @@ export class Game {
       this.beginPlay();
     } else if (purpose === 'resume') {
       this.finishResume();
-    } else if (purpose === 'continue' && (this.state === 'levelup' || this.state === 'weaponpick' || this.state === 'superpick' || this.state === 'console')) {
+    } else if (purpose === 'continue' && (this.state === 'levelup' || this.state === 'weaponpick' || this.state === 'superpick' || this.state === 'mining' || this.state === 'console')) {
       this.ui.hideLevelUp();
       this.ui.hideWeaponPick();
       this.ui.hideSuperPick();
@@ -277,17 +453,21 @@ export class Game {
   }
 
   private startGame(): void {
-    if (this.state !== 'menu' || this.lockPurpose) return;
+    if (this.state !== 'menu' || this.lockPurpose || this.smithy.isOpen) return;
     this.audio.start();
     this.audio.uiClick();
     this.requestLock('start');
   }
 
   private beginPlay(): void {
+    this.applyLoadout();
+    this.runLoot = {};
+    this.ui.setLoot(this.runLoot);
     this.ui.hideStart();
     this.ui.setDifficultyHud();
     this.ui.showHud(true);
     this.state = 'playing';
+    this.player.teleport(this.player.pos, Math.PI);
     this.cameraYaw = 0;
     this.cameraPitch = 0.3;
     this.camTarget.set(this.player.pos.x, this.player.pos.y + 2, this.player.pos.z);
@@ -367,7 +547,7 @@ export class Game {
       gravity: -2,
     });
     const reached = this.player.level - this.player.pendingLevels + 1;
-    if (reached % 10 === 0) this.pendingSuperPick = true;
+    if (isSuperLevel(reached)) this.pendingSuperPick = true;
     this.player.pendingLevels = Math.max(0, this.player.pendingLevels - 1);
     this.ui.hideLevelUp();
     this.updateHud();
@@ -410,7 +590,7 @@ export class Game {
   private trySuper(): void {
     if (this.supers.active) return;
     if (!this.supers.owned) {
-      if (this.superDeniedT <= 0) this.ui.banner('KEINE SUPERATTACKE', 'Ab Stufe 10 wählbar');
+      if (this.superDeniedT <= 0) this.ui.banner('KEINE SUPERATTACKE', `Ab Stufe ${FIRST_SUPER_LEVEL} wählbar`);
       this.superDeniedT = 2;
       return;
     }
@@ -445,7 +625,7 @@ export class Game {
       return true;
     }
     // Startmenü: Spiel direkt beginnen und Konsole darüber öffnen
-    if (this.state === 'menu' && !this.lockPurpose) {
+    if (this.state === 'menu' && !this.lockPurpose && !this.smithy.isOpen) {
       this.audio.start();
       this.beginPlay();
       this.consolePrev = 'playing';
@@ -475,14 +655,14 @@ export class Game {
     this.consolePrev = null;
   }
 
-  /** Belohnung einer Stufe ohne Kartenauswahl (Cheats): zufällige Verbesserung, alle 10 eine Superattacke. */
+  /** Belohnung einer Stufe ohne Kartenauswahl (Cheats): zufällige Verbesserung, dazu ggf. eine Superattacke. */
   private levelReward(level: number): void {
     const u = rollUpgrades(this.player, 1)[0];
     if (u) {
       this.player.upgrades[u.id] = (this.player.upgrades[u.id] ?? 0) + 1;
       u.apply(this.player);
     }
-    if (level % 10 === 0) {
+    if (isSuperLevel(level)) {
       const s = this.supers;
       if (s.owned && s.rank < 3) s.choose(s.owned);
       else if (!s.owned) s.choose(pick(SUPERS).id);
@@ -504,7 +684,7 @@ export class Game {
   // ------------------------------------------------------ Waffenauswahl
   private openWeaponPick(): void {
     this.pendingWeaponPick = false;
-    const cards = rollWeapons(this.player.inventory, 3);
+    const cards = rollWeapons(this.player.inventory, 3, this.meta.lockedIds());
     if (cards.length === 0) return;
     this.state = 'weaponpick';
     this.player.cancelActions();
@@ -538,6 +718,20 @@ export class Game {
     this.requestLock('continue');
   }
 
+  /** Legt eine Mutation auf eine Waffe und feiert das kurz. */
+  grantMod(weapon: WeaponDef, mod: ModDef): void {
+    const p = this.player;
+    p.cancelActions();
+    p.forge.add(weapon.id, mod.id);
+    const at = p.pos;
+    this.effects.beam(at, mod.color, 0.9, 10, 1);
+    this.effects.ring(at, mod.color, 0.5, 6, 0.8, 1, true);
+    this.effects.embers(at, mod.color, 36, 1.3, 4.5);
+    this.audio.charged();
+    this.ui.banner(mod.name.toUpperCase(), `${weapon.name} · ${mod.short}`);
+    this.updateHud();
+  }
+
   onPlayerDeath(): void {
     if (this.state === 'dead') return;
     this.state = 'dead';
@@ -545,7 +739,11 @@ export class Game {
     this.modalT = 0;
     this.deathShown = false;
     this.player.cancelActions();
+    this.forgeRanged.clear();
+    this.forgeMelee.clear();
     this.ui.hideLevelUp();
+    this.harvest.clear();
+    this.meta.flush();
     this.ui.showPause(false);
     this.ui.setCharge('none', 0);
     this.ui.flashHit();
@@ -580,26 +778,81 @@ export class Game {
       t += interval * (0.65 + Math.random() * 0.7);
       queue.push({ type: pickEnemyType(n), t });
     }
+    // Neue Gegner werden in ihrer ersten Welle gleich früh vorgestellt
+    for (const row of NEW_ENEMY_TABLE) {
+      if (row.from !== n) continue;
+      const k = row.type === 'chain' ? 1 : 2;
+      for (let i = 0; i < k; i++) queue.push({ type: row.type, t: 2.2 + i * 1.4 + Math.random() });
+    }
+    // Gierschlund liegt getarnt herum
+    if (n >= 3) {
+      const mimics = Math.min(3, 1 + Math.floor((n - 3) / 4));
+      for (let i = 0; i < mimics; i++) queue.push({ type: 'mimic', t: 1 + Math.random() * Math.max(2, t * 0.7) });
+    }
+    // Goldwichtel: in Welle 4 sicher, danach ab und zu
+    if ((n === 4 || (n > 4 && !bossWave && Math.random() < 0.3)) && !bossWave) {
+      queue.push({ type: 'goblin', t: t * (0.25 + Math.random() * 0.4) + 2 });
+    }
+    queue.sort((a, b) => a.t - b.t);
 
     this.spawnQueue = queue;
     this.waveClock = 0;
     this.waveState = 'spawning';
     this.boss = null;
     this.ui.hideBoss();
+    const found = this.harvest.spawnWave(n);
 
     if (bossWave) {
       this.audio.bossSpawn();
-      this.ui.announce(this.bossName, `Welle ${n} · Boss`, true);
+      this.ui.announce(this.bossName, `Welle ${n} · Boss · ${found}`, true);
     } else {
       this.audio.waveStart();
-      this.ui.announce(
-        `Welle ${n}`,
-        n === 1 ? 'Die Horde erwacht' : n % 5 === 4 ? 'Ein Boss naht …' : 'Sie kommen!',
-      );
+      this.ui.announce(`Welle ${n}`, `${n === 1 ? 'Die Horde erwacht' : n % 5 === 4 ? 'Ein Boss naht …' : 'Sie kommen!'} · ${found}`);
     }
   }
 
-  private doSpawn(type: EnemyType): void {
+  private doSpawn(type: EnemyType, capped = true): void {
+    // Obergrenzen für die gemeinen Spezialisten
+    const row = capped ? NEW_ENEMY_TABLE.find((r) => r.type === type) : undefined;
+    if (row) {
+      let alive = 0;
+      for (const e of this.enemies.list) if (!e.dead && e.type === type) alive++;
+      if (alive >= row.cap) type = 'grunt';
+    }
+    if (type === 'mimic') {
+      // ohne Portal, als Kristallhaufen in Spielernähe
+      const pos = this.world.findSpawnPoint(this.player.pos.x, this.player.pos.z, 9, 22);
+      this.enemies.spawn('mimic', pos, this.wave);
+      return;
+    }
+    if (type === 'chain') {
+      const pos = this.world.findSpawnPoint(this.player.pos.x, this.player.pos.z, 23, 34);
+      const a = Math.random() * Math.PI * 2;
+      const p2 = pos.clone().add(new THREE.Vector3(Math.cos(a) * 3.2, 0, Math.sin(a) * 3.2));
+      p2.y = this.world.heightAt(p2.x, p2.z);
+      const e1 = this.spawnEnemyAt('chain', pos, {}, true);
+      const e2 = this.spawnEnemyAt('chain', p2, {}, true);
+      e1.partner = e2;
+      e2.partner = e1;
+      e1.mem.leader = true;
+      return;
+    }
+    if (type === 'goblin') {
+      const pos = this.world.findSpawnPoint(this.player.pos.x, this.player.pos.z, 13, 19);
+      this.enemies.spawn('goblin', pos, this.wave);
+      this.effects.portal(pos, 0xffd040, false);
+      this.audio.coins();
+      this.introduce('goblin');
+      return;
+    }
+    if (type === 'worm') {
+      // taucht nicht auf – gräbt sich gleich heran
+      const pos = this.world.findSpawnPoint(this.player.pos.x, this.player.pos.z, 20, 30);
+      this.enemies.spawn('worm', pos, this.wave);
+      this.effects.dust(pos, 10, 1.4, 0x7a6450, 1.4, 0.5);
+      this.introduce('worm');
+      return;
+    }
     const isBoss = type === 'boss';
     const minR = isBoss ? 15 : 23;
     const maxR = isBoss ? 21 : 38;
@@ -616,7 +869,42 @@ export class Game {
     } else {
       this.enemies.spawn(type, pos, this.wave);
       this.effects.portal(pos, 0xa855f7, false);
+      this.introduce(type);
     }
+  }
+
+  /** Gegner an genau dieser Stelle erzeugen (Teilung, Wiedergänger, Paare) */
+  spawnEnemyAt(type: EnemyType, pos: THREE.Vector3, opts: SpawnOpts = {}, portal = false): Enemy {
+    const e = this.enemies.spawn(type, pos, this.wave, opts);
+    if (portal) this.effects.portal(pos, 0xa855f7, false);
+    this.introduce(type);
+    return e;
+  }
+
+  /** Steckbrief beim ersten Auftauchen eines neuen Gegners */
+  introduce(type: EnemyType): void {
+    // der Gierschlund verrät sich erst beim Zuschnappen
+    if (type === 'mimic' && this.enemies.list.some((e) => e.type === 'mimic' && e.dormant)) {
+      if (!this.enemies.list.some((e) => e.type === 'mimic' && !e.dormant && !e.dead)) return;
+    }
+    const info = ENEMY_INFO[type];
+    if (!info || this.seenTypes.has(type)) return;
+    this.seenTypes.add(type);
+    this.ui.enemyIntro(info.name, info.tip, info.icon, info.color);
+  }
+
+  /** Seelenhirte nimmt frische Gräber in seiner Nähe */
+  takeSoulSites(x: number, z: number, radius: number, max: number): { x: number; z: number }[] {
+    const out: { x: number; z: number }[] = [];
+    const now = this.elapsed;
+    this.soulSites = this.soulSites.filter((s) => now - s.t < 14);
+    for (let i = this.soulSites.length - 1; i >= 0 && out.length < max; i--) {
+      const s = this.soulSites[i];
+      if (Math.hypot(s.x - x, s.z - z) > radius) continue;
+      out.push(s);
+      this.soulSites.splice(i, 1);
+    }
+    return out;
   }
 
   spawnEnemy(type: EnemyType, pos: THREE.Vector3): void {
@@ -641,15 +929,30 @@ export class Game {
       return;
     }
     if (this.waveState === 'fighting') {
+      // nur noch getarnte Gierschlünde übrig? Dann kommen sie selbst
+      let alive = 0;
+      let dormant = 0;
+      for (const e of this.enemies.list) {
+        if (e.dead) continue;
+        alive++;
+        if (e.dormant) dormant++;
+      }
+      if (alive > 0 && alive === dormant) {
+        for (const e of this.enemies.list) if (e.dormant) e.beh?.wake?.(e, this);
+      }
       if (this.enemies.aliveCount === 0) {
         this.waveState = 'intermission';
         this.intermissionT = 5;
         this.audio.waveStart();
+        // alles Liegengebliebene einsammeln, dazu eine Prämie
+        this.pickups.collectAllLoot();
+        const bonus = Math.max(1, Math.round((1 + Math.floor(this.wave / 2)) * getDifficulty().loot));
+        this.collectMaterial('stahl', bonus);
         if (this.wave % 3 === 0) {
           this.pendingWeaponPick = true;
           this.ui.announce('Welle geschafft', 'Eine neue Waffe wartet auf dich');
         } else {
-          this.ui.announce('Welle geschafft', 'Kurze Verschnaufpause');
+          this.ui.announce('Welle geschafft', `+${bonus} Schattenstahl für die Schmiede`);
         }
         this.healPlayer(this.player.stats.maxHp * 0.07);
       }
@@ -666,7 +969,7 @@ export class Game {
       let best: Enemy | null = null;
       let bd = 8 * 8;
       for (const o of this.enemies.list) {
-        if (o === e || o.dead) continue;
+        if (o === e || o.gone) continue;
         const d2 = (o.pos.x - e.pos.x) ** 2 + (o.pos.z - e.pos.z) ** 2;
         if (d2 < bd) {
           bd = d2;
@@ -705,7 +1008,9 @@ export class Game {
     source: 'sword' | 'bow' | 'dot' | 'super',
     opts: HitOpts = {},
   ): void {
-    if (e.dead) return;
+    if (e.gone) return;
+    if (e.dormant) e.beh?.wake?.(e, this);
+    amount *= e.takenMul * (e.buffT > 0 ? 0.6 : 1);
     const dot = source === 'dot';
     // Kontaktpunkt: auf der Seite, von der der Schlag kommt
     const point = this.tmpHit.set(e.pos.x - dirX * e.radius * 0.55, e.pos.y + e.height * 0.55, e.pos.z - dirZ * e.radius * 0.55);
@@ -724,8 +1029,10 @@ export class Game {
       }
     }
     e.takeDamage(amount, dirX, dirZ, knockback, this, !dot, { heavy: opts.heavy, launch: opts.launch, crit });
+    if (!dot && !opts.bonded) this.forgeRanged.damaged(e, amount);
+    if (!e.dead) e.beh?.onHit?.(e, this, amount);
     const top = new THREE.Vector3(e.pos.x, e.pos.y + e.height + 0.25, e.pos.z);
-    this.ui.spawnDamageText(top, String(Math.max(1, Math.round(amount))), source === 'super' ? 'super' : crit ? 'crit' : dot ? 'dot' : source === 'bow' ? 'arrow' : 'normal');
+    this.ui.spawnDamageText(top, String(Math.max(1, Math.round(amount))), source === 'super' ? 'super' : crit ? 'crit' : dot ? 'dot' : source === 'bow' ? 'arrow' : 'normal', e.id);
     if (dot) return;
     this.combo++;
     this.comboT = COMBO_WINDOW;
@@ -737,7 +1044,13 @@ export class Game {
 
   onEnemyKilled(e: Enemy): void {
     this.kills++;
+    if (e.type !== 'wraith' && e.type !== 'goblin' && e.type !== 'tick') {
+      this.soulSites.push({ x: e.pos.x, z: e.pos.z, t: this.elapsed });
+      if (this.soulSites.length > 40) this.soulSites.shift();
+    }
     this.supers.onKill(this, e);
+    this.forgeMelee.onKill(this, e);
+    this.dropLoot(e);
     const isBoss = e.type === 'boss';
     if (isBoss) {
       this.boss = null;
@@ -747,7 +1060,6 @@ export class Game {
       this.ui.announce('BOSS BESIEGT', 'Die Horde gerät ins Wanken');
       this.pickups.spawnXpBurst(e.pos, e.xpValue, 12);
       for (let i = 0; i < 4; i++) this.pickups.spawnOrb(e.pos, 'heal', 0.14);
-      this.hitStop(0.28);
       this.timeCtl.slowMo(2.2, 0.18);
       this.screenFlash(0xffc8a0, 0.5);
       this.punch(-5);
@@ -761,7 +1073,6 @@ export class Game {
     }
     if (e.type === 'brute') {
       this.shake(0.4);
-      this.hitStop(0.12);
     }
     // letzter Gegner der Welle: kurzer Moment zum Genießen
     if (this.state === 'playing' && this.waveState === 'fighting' && this.enemies.aliveCount === 0 && !this.player.dead) {
@@ -788,7 +1099,6 @@ export class Game {
     this.postfx.pulseHurt(0.85);
     this.ui.spawnDamageText(new THREE.Vector3(this.player.pos.x, this.player.pos.y + 2.25, this.player.pos.z), `-${Math.max(1, Math.round(dmg))}`, 'player');
     this.shake(0.55);
-    this.hitStop(0.09);
     let side = Math.random() < 0.5 ? -1 : 1;
     if (attacker) {
       const dx = this.player.pos.x - attacker.pos.x;
@@ -836,10 +1146,6 @@ export class Game {
     if (Math.abs(deg) >= 2) this.postfx.blur(Math.min(1, Math.abs(deg) / 5) * this.camRig.strength);
   }
 
-  hitStop(sec: number): void {
-    this.timeCtl.hitStop(sec);
-  }
-
   screenFlash(color: number, strength: number): void {
     this.postfx.flash(color, strength);
   }
@@ -863,13 +1169,27 @@ export class Game {
 
   // ------------------------------------------------------------- Kamera
   private updateCamera(dt: number, menu: boolean): void {
+    const cam3 = this.camera;
     if (menu) {
-      const a = this.menuTime * 0.085 + 0.7;
-      const r = 21;
-      this.camera.position.set(Math.cos(a) * r, 7.6 + Math.sin(this.menuTime * 0.23) * 1.2, Math.sin(a) * r);
-      this.camera.lookAt(0, 2.9, 0);
+      // Heldenaufnahme: nah am Ritter, langsam schwenkend; auf breiten
+      // Bildschirmen steht er rechts neben dem Menü
+      const a = MENU_AZIMUTH + Math.sin(this.menuTime * 0.13) * 0.13;
+      const wide = cam3.aspect > 1.3;
+      const r = wide ? 5.9 : 9.5;
+      const q = this.player.pos;
+      cam3.position.set(q.x + Math.sin(a) * r, q.y + 1.5 + Math.sin(this.menuTime * 0.21) * 0.07, q.z + Math.cos(a) * r);
+      cam3.lookAt(q.x, q.y + (wide ? 1.32 : 1.9), q.z);
+      cam3.fov = 40;
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      if (wide) cam3.setViewOffset(w, h, -w * 0.245, 0, w, h);
+      else {
+        cam3.clearViewOffset();
+        cam3.updateProjectionMatrix();
+      }
       return;
     }
+    if (cam3.view?.enabled) cam3.clearViewOffset();
 
     const p = this.player.pos;
     const aiming = (this.player.bowDrawing && !this.player.dead) || this.supers.shoulder;
@@ -943,7 +1263,7 @@ export class Game {
 
     // Gegner (Kugel um die Körpermitte)
     for (const e of this.enemies.list) {
-      if (e.dead) continue;
+      if (e.gone || e.dormant) continue;
       const r = Math.max(e.radius, e.height * 0.42);
       const ox = e.pos.x - cam.x;
       const oy = e.pos.y + e.height * 0.55 - cam.y;
@@ -992,7 +1312,7 @@ export class Game {
     const p = this.player;
     this.ui.setHp(p.hp, p.stats.maxHp);
     this.ui.setXp(p.xp, p.xpNext, p.level);
-    this.ui.setKills(this.kills, this.runTime);
+    this.ui.setKills(this.kills);
     const remaining = this.enemies.aliveCount + this.spawnQueue.length;
     this.ui.setWave(this.wave, remaining, this.waveState === 'intermission' ? this.intermissionT : null, this.runTime);
     const chargingSword = p.swordCharge > 0.002;
@@ -1000,7 +1320,7 @@ export class Game {
     const ratio = chargingSword ? p.swordCharge : p.bowDrawing ? p.bowCharge : 0;
     this.ui.setCharge(kind, ratio, kind === 'bow' && p.rangedReady);
     this.ui.setDashReady(p.dashCdT <= 0);
-    this.ui.setWeapons(p.inventory, p.meleeIdx, p.rangedIdx);
+    this.ui.setWeapons(p.inventory, p.meleeIdx, p.rangedIdx, p.forge);
     this.ui.setSuper(this.supers.owned ? superById(this.supers.owned) : null, this.supers.rank, this.supers.ratio, this.supers.ready, this.supers.active, this.supers.charge, this.supers.needed);
     if (this.boss && !this.boss.dead) {
       this.ui.setBossHp(this.boss.hp / this.boss.maxHp, this.boss.hp, this.boss.maxHp);
@@ -1024,10 +1344,31 @@ export class Game {
     const running = this.state === 'playing' || this.state === 'dead';
     const t = running ? this.timeCtl.step(dt) : { player: dt, world: dt, fx: dt };
 
+    // Die Schmiede hat ihre eigene Werkstatt – die Arena ruht so lange
+    if (this.smithy.isOpen) {
+      this.smithy.update(dt);
+      this.smithy.render(this.renderer);
+      this.input.endFrame();
+      return;
+    }
+
     switch (this.state) {
       case 'menu': {
         this.menuTime += dt;
+        if (this.warmup) {
+          const under = (y: number) => new THREE.Vector3(0, y, 0);
+          if (this.warmupFrames === 0) {
+            this.effects.ribbons.path([under(-40), under(-39.9)], { color: 0xffffff, width: 0.01, life: 0.3 });
+            // Boden-Spuren haben einen eigenen Shader, der sonst erst beim ersten Treffer übersetzt wird
+            this.effects.decals.add('scorch', 0, 0, 0.001, { color: 0x000000, life: 0.2 });
+          }
+          if (++this.warmupFrames > 3) {
+            this.scene.remove(this.warmup);
+            this.warmup = null;
+          }
+        }
         this.updateCamera(dt, true);
+        this.player.showcase(dt, MENU_AZIMUTH - 0.42, this);
         this.world.update(dt, this.player.pos, this.camera.position);
         this.effects.update(dt);
         this.camera.updateMatrixWorld();
@@ -1054,10 +1395,17 @@ export class Game {
           this.levelBurst();
         }
         if (this.input.pressed('KeyQ')) this.trySuper();
+        if (this.input.pressed('KeyE') && this.harvest.reachable) {
+          this.startMining();
+          this.input.endFrame();
+          break;
+        }
         this.player.update(t.player, this.input, this);
+        this.forgeMelee.update(t.player, this);
         this.supers.update(dt, this);
         this.enemies.update(t.world, this, dt);
         this.projectiles.update(t.world, this);
+        this.forgeRanged.update(t.world, this);
         this.pickups.update(t.world, this);
         this.effects.update(t.fx);
         this.applyCameraFx(dt);
@@ -1095,6 +1443,7 @@ export class Game {
       case 'levelup':
       case 'weaponpick':
       case 'superpick':
+      case 'mining':
       case 'console':
       case 'paused': {
         // eingefroren – nur Kamera/Himmel aktuell halten
@@ -1117,13 +1466,18 @@ export class Game {
         this.ui.setCharge('none', 0);
         if (this.deadT > 0.9 && !this.deathShown) {
           this.deathShown = true;
-          this.ui.showGameOver(this.player.level, this.wave, this.kills, this.runTime);
+          this.ui.showGameOver(this.player.level, this.wave, this.kills, this.runTime, this.runLoot);
         }
         break;
       }
     }
 
+    const pp = this.player.pos;
+    this.footing.update(pp.x, this.world.heightAt(pp.x, pp.z), pp.z, this.cameraYaw, this.state !== 'menu' && !this.player.dead);
     this.input.endFrame();
+    this.harvest.updateWorld(running ? t.world : 0);
+    if (this.state === 'mining') this.harvest.update(dt);
     this.postfx.render(dt, this.aimBlend, this.timeCtl.slowAmount, this.state === 'dead' ? 0 : this.player.hp / this.player.stats.maxHp);
+    if (this.state === 'mining') this.harvest.render(this.renderer);
   }
 }

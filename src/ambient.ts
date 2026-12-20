@@ -4,7 +4,7 @@ import { mulberry32 } from './noise';
 import { makeSoftDotTexture } from './textures';
 
 const BOX = 56;
-const COUNT = 900;
+const COUNT = 320;
 
 /** Schwebende Staubkörner, Pollen und Glühwürmchen rund um die Kamera. */
 export class AmbientParticles {
@@ -26,7 +26,7 @@ export class AmbientParticles {
       pos[i * 3] = rng() * BOX;
       pos[i * 3 + 1] = rng();
       pos[i * 3 + 2] = rng() * BOX;
-      const firefly = rng() < 0.22 ? 1 : 0;
+      const firefly = rng() < 0.14 ? 1 : 0;
       data[i * 4] = rng(); // Phase
       data[i * 4 + 1] = firefly;
       data[i * 4 + 2] = 0.5 + rng(); // Größe
@@ -80,11 +80,13 @@ export class AmbientParticles {
           float twinkle = firefly > 0.5
             ? smoothstep(0.2, 1.0, sin(uTime * (1.3 + aData.w * 1.5) + ph * 3.0) * 0.5 + 0.5)
             : 0.55 + 0.45 * sin(uTime * 2.0 + ph);
-          vAlpha = edge * twinkle * (firefly > 0.5 ? 1.0 : 0.38);
+          vAlpha = edge * twinkle * (firefly > 0.5 ? 0.8 : 0.3);
+          // direkt an der Kamera nicht zu Kugeln aufblasen
+          vAlpha *= smoothstep(3.0, 9.0, -mv.z);
           vCol = firefly > 0.5
-            ? mix(vec3(1.0, 0.85, 0.35), vec3(0.6, 1.0, 0.55), aData.w) * 2.6
-            : mix(vec3(1.0, 0.86, 0.66), vec3(0.85, 0.9, 1.0), aData.w) * 0.9;
-          float size = aData.z * (firefly > 0.5 ? 0.16 : 0.07);
+            ? mix(vec3(0.45, 1.0, 0.8), vec3(0.75, 1.0, 0.5), aData.w) * 1.5
+            : mix(vec3(0.75, 0.84, 1.0), vec3(1.0, 0.9, 0.78), aData.w) * 0.8;
+          float size = aData.z * (firefly > 0.5 ? 0.09 : 0.045);
           gl_PointSize = size * uPixel * (900.0 / max(-mv.z, 0.5));
         }
       `,

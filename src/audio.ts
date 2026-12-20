@@ -423,8 +423,244 @@ export class AudioSys {
     }
   }
 
+  // ------------------------------------------------------ neue Gegner
+  /** Pulverzecke: Zünder piept immer schneller und höher */
+  tickBeep(k: number): void {
+    this.tone({ freq: 1400 + k * 1400, dur: 0.05, vol: 0.06 + k * 0.04, type: 'square' });
+  }
+
+  mimicReveal(): void {
+    this.noise({ dur: 0.5, vol: 0.3, freq: 600, peak: 2200, to: 300, q: 1.5, type: 'bandpass', send: 0.4 });
+    this.tone({ freq: 150, to: 70, dur: 0.55, vol: 0.22, type: 'sawtooth', send: 0.3 });
+    this.tone({ freq: 95, to: 60, dur: 0.6, vol: 0.18, type: 'square' });
+    for (let i = 0; i < 5; i++) this.tone({ freq: 2500 + Math.random() * 2500, to: 1800, dur: 0.18, vol: 0.035, delay: i * 0.03, send: 0.6 });
+  }
+
+  coin(): void {
+    if (!this.gate('coin', 0.06)) return;
+    this.tone({ freq: 1975 * this.vary(0.04), dur: 0.12, vol: 0.05, type: 'triangle', send: 0.4 });
+    this.tone({ freq: 2637 * this.vary(0.04), dur: 0.16, vol: 0.04, type: 'triangle', delay: 0.05, send: 0.4 });
+  }
+
+  coins(): void {
+    for (let i = 0; i < 12; i++) {
+      this.tone({ freq: 1600 + Math.random() * 2200, dur: 0.14, vol: 0.045, type: 'triangle', delay: i * 0.035 + Math.random() * 0.02, send: 0.5 });
+    }
+  }
+
+  goblinLaugh(): void {
+    if (!this.gate('laugh', 1.5)) return;
+    [880, 830, 784, 740, 698].forEach((f, i) => {
+      this.tone({ freq: f * 1.5, to: f * 1.35, dur: 0.09, vol: 0.05, type: 'triangle', delay: i * 0.11 });
+      this.noise({ dur: 0.06, vol: 0.04, freq: 3000, q: 2, type: 'bandpass', delay: i * 0.11 });
+    });
+  }
+
+  laserCharge(): void {
+    this.tone({ freq: 300, to: 1500, dur: 1.1, vol: 0.05, type: 'sine', attack: 0.4, send: 0.4 });
+    this.tone({ freq: 302, to: 1520, dur: 1.1, vol: 0.03, type: 'sawtooth', attack: 0.5 });
+  }
+
+  laserLock(): void {
+    this.tone({ freq: 2200, dur: 0.07, vol: 0.08, type: 'square' });
+    this.tone({ freq: 2200, dur: 0.07, vol: 0.08, type: 'square', delay: 0.12 });
+    this.tone({ freq: 2900, dur: 0.12, vol: 0.08, type: 'square', delay: 0.24 });
+  }
+
+  laserFire(): void {
+    this.noise({ dur: 0.06, vol: 0.35, freq: 6000, type: 'highpass' });
+    this.tone({ freq: 2400, to: 120, dur: 0.38, vol: 0.18, type: 'sawtooth', send: 0.5 });
+    this.tone({ freq: 90, to: 40, dur: 0.3, vol: 0.35 });
+    this.noise({ dur: 0.45, vol: 0.22, freq: 3000, to: 400, q: 0.8, send: 0.6 });
+  }
+
+  slimeSplit(): void {
+    if (!this.gate('slime', 0.05)) return;
+    this.noise({ dur: 0.3, vol: 0.28, freq: 300, peak: 1400, to: 200, q: 4, type: 'bandpass' });
+    this.tone({ freq: 220, to: 90, dur: 0.25, vol: 0.14, type: 'sine' });
+  }
+
+  roar(): void {
+    this.noise({ dur: 0.9, vol: 0.32, freq: 400, peak: 1200, to: 200, q: 1.2, type: 'bandpass', attack: 0.08, send: 0.5 });
+    this.tone({ freq: 110, to: 70, dur: 0.9, vol: 0.22, type: 'sawtooth', attack: 0.08, send: 0.4 });
+    this.tone({ freq: 74, to: 52, dur: 0.9, vol: 0.18, type: 'square', attack: 0.08 });
+  }
+
+  chainHit(): void {
+    this.noise({ dur: 0.18, vol: 0.25, freq: 4000, to: 1500, q: 2, type: 'bandpass' });
+    [1240, 1870].forEach((f) => this.tone({ freq: f, to: f * 0.98, dur: 0.3, vol: 0.05, send: 0.5 }));
+    this.noise({ dur: 0.3, vol: 0.12, freq: 7000, type: 'highpass', delay: 0.02 });
+  }
+
+  chainSnap(): void {
+    [523, 1311, 2142, 3170].forEach((f, i) => this.tone({ freq: f, to: f * 0.97, dur: 0.9 - i * 0.12, vol: 0.07, send: 0.8 }));
+    this.noise({ dur: 0.12, vol: 0.32, freq: 5000, type: 'highpass' });
+  }
+
+  /** Grabwurm unter der Erde */
+  rumble(): void {
+    if (!this.gate('rumble', 0.32)) return;
+    this.noise({ dur: 0.42, vol: 0.13, freq: 180, to: 90, q: 0.7, attack: 0.1 });
+    this.tone({ freq: 46 * this.vary(0.1), dur: 0.4, vol: 0.12, type: 'triangle', attack: 0.1 });
+  }
+
+  erupt(): void {
+    this.noise({ dur: 0.9, vol: 0.5, freq: 1200, to: 60, q: 0.5, send: 0.4 });
+    this.tone({ freq: 80, to: 30, dur: 0.7, vol: 0.55 });
+    for (let i = 0; i < 6; i++) this.noise({ dur: 0.06, vol: 0.12, freq: 800 + Math.random() * 1200, q: 2, type: 'bandpass', delay: 0.1 + i * 0.06 });
+  }
+
+  /** Kriegstrommel: leichter Schlag oder schwerer Akzent */
+  drum(strong: boolean, vol = 1): void {
+    const v = Math.max(0.1, Math.min(1, vol));
+    if (strong) {
+      this.tone({ freq: 95, to: 42, dur: 0.6, vol: 0.55 * v, send: 0.5 });
+      this.tone({ freq: 190, to: 80, dur: 0.25, vol: 0.18 * v, type: 'triangle' });
+      this.noise({ dur: 0.35, vol: 0.3 * v, freq: 900, to: 120, q: 0.8, send: 0.4 });
+    } else {
+      this.tone({ freq: 150, to: 85, dur: 0.22, vol: 0.28 * v, send: 0.2 });
+      this.noise({ dur: 0.1, vol: 0.14 * v, freq: 1500, to: 400, q: 1 });
+    }
+  }
+
+  vortex(): void {
+    this.noise({ dur: 2.3, vol: 0.22, freq: 200, peak: 2400, to: 300, q: 3, type: 'bandpass', attack: 0.5, send: 0.6 });
+    this.tone({ freq: 70, to: 140, dur: 2.2, vol: 0.12, type: 'sawtooth', attack: 0.5, send: 0.5 });
+    this.tone({ freq: 71, to: 139, dur: 2.2, vol: 0.1, type: 'sawtooth', attack: 0.5 });
+  }
+
+  /** Seelenhirte: hohler Chor */
+  chant(): void {
+    [196, 233, 294, 392].forEach((f, i) => {
+      this.tone({ freq: f * 0.997, dur: 1.4, vol: 0.04, type: 'sawtooth', attack: 0.4, delay: i * 0.05, send: 0.9 });
+      this.tone({ freq: f * 1.004, dur: 1.4, vol: 0.035, type: 'triangle', attack: 0.4, delay: i * 0.05, send: 0.9 });
+    });
+  }
+
+  raise(): void {
+    this.noise({ dur: 0.8, vol: 0.2, freq: 400, peak: 3000, to: 800, q: 2, type: 'bandpass', send: 0.8 });
+    this.tone({ freq: 392, to: 784, dur: 0.6, vol: 0.06, type: 'triangle', send: 0.9 });
+  }
+
   uiClick(): void {
     this.tone({ freq: 520, to: 700, dur: 0.06, vol: 0.05 });
+  }
+
+  // ------------------------------------------------- Schmiede & Abbau
+  /** Material eingesammelt: metallisches Klimpern, seltene Stoffe läuten nach */
+  material(rare: boolean): void {
+    if (!this.gate(rare ? 'matR' : 'mat', rare ? 0.12 : 0.055)) return;
+    const k = this.vary(0.05);
+    this.tone({ freq: 1245 * k, dur: 0.09, vol: 0.05, type: 'square' });
+    this.tone({ freq: 1865 * k, dur: 0.16, vol: 0.045, type: 'triangle', delay: 0.035, send: 0.4 });
+    if (rare) [2489, 3136].forEach((f, i) => this.tone({ freq: f * k, dur: 0.7, vol: 0.04, delay: 0.08 + i * 0.07, send: 0.9 }));
+  }
+
+  /** Spitzhacke auf Erz; `progress` 0..1 = wie nah am Zerbrechen (Ton steigt) */
+  mineHit(progress: number, weak: boolean): void {
+    const k = this.vary(0.04) * (1 + progress * 0.45);
+    this.noise({ dur: 0.05, vol: 0.34, freq: 3800 * k, type: 'highpass' });
+    this.noise({ dur: 0.14, vol: 0.3, freq: 900 * k, to: 300, q: 1.6, type: 'bandpass' });
+    this.tone({ freq: 190 * k, to: 80, dur: 0.12, vol: 0.2, type: 'triangle' });
+    this.tone({ freq: 1320 * k, dur: 0.22, vol: 0.05, type: 'triangle', send: 0.5 });
+    if (weak) [1975, 2637, 3951].forEach((f, i) => this.tone({ freq: f, dur: 0.5, vol: 0.055, delay: i * 0.03, send: 0.8 }));
+  }
+
+  /** Erzbrocken zerspringt */
+  mineBreak(): void {
+    this.noise({ dur: 0.34, vol: 0.42, freq: 1800, to: 120, q: 0.7 });
+    this.noise({ dur: 0.2, vol: 0.2, freq: 5200, type: 'highpass', delay: 0.02 });
+    this.tone({ freq: 110, to: 42, dur: 0.26, vol: 0.28 });
+  }
+
+  /** Spitzhacke rutscht am Kristall ab */
+  crystalScratch(): void {
+    this.tone({ freq: 2900, to: 1900, dur: 0.3, vol: 0.07, type: 'sawtooth', send: 0.5 });
+    this.noise({ dur: 0.18, vol: 0.2, freq: 6500, q: 4, type: 'bandpass' });
+  }
+
+  /** Kristall geborgen: aufsteigender Glasakkord */
+  crystalGet(): void {
+    [523, 659, 784, 1047, 1319, 1568].forEach((f, i) => this.tone({ freq: f, dur: 1.1 - i * 0.07, vol: 0.075, type: 'triangle', delay: i * 0.085, send: 0.9 }));
+    this.noise({ dur: 1.2, vol: 0.14, freq: 2000, peak: 9000, to: 4000, q: 2, type: 'bandpass', attack: 0.3, send: 0.8 });
+    this.tone({ freq: 65, to: 130, dur: 0.9, vol: 0.2, attack: 0.1 });
+  }
+
+  // ------------------------------------------------------------ Holzfällen
+  /** Taktgeber: leises Holzklopfen, wenn ein neuer Ring erscheint; `step` hebt den Ton */
+  woodCue(step: number): void {
+    const f = 392 * Math.pow(2, Math.min(step, 8) / 12);
+    this.tone({ freq: f, to: f * 0.82, dur: 0.09, vol: 0.075, type: 'sine', send: 0.25 });
+    this.noise({ dur: 0.03, vol: 0.06, freq: f * 3, q: 6, type: 'bandpass' });
+  }
+
+  /** Axthieb: trockener Holzschlag; perfekt klingt obendrauf eine steigende Note */
+  chop(quality: 'perfect' | 'good' | 'miss', step = 0): void {
+    const k = this.vary(0.03) * (1 + Math.min(step, 8) * 0.045);
+    if (quality === 'miss') {
+      // stumpf abgerutscht
+      this.noise({ dur: 0.07, vol: 0.2, freq: 1100 * k, to: 500, q: 2.5, type: 'bandpass' });
+      this.tone({ freq: 120 * k, to: 70, dur: 0.1, vol: 0.2, type: 'triangle' });
+      this.tone({ freq: 640 * k, to: 420, dur: 0.16, vol: 0.035, type: 'sawtooth', delay: 0.02 });
+      return;
+    }
+    const perfect = quality === 'perfect';
+    this.noise({ dur: 0.025, vol: 0.45, freq: 4200, to: 2400, type: 'highpass' });
+    this.noise({ dur: 0.11, vol: 0.42, freq: 760 * k, to: 420, q: 5, type: 'bandpass' });
+    this.tone({ freq: 172 * k, to: 58, dur: perfect ? 0.28 : 0.18, vol: perfect ? 0.55 : 0.42, send: perfect ? 0.25 : 0.1 });
+    this.tone({ freq: 430 * k, to: 290, dur: 0.07, vol: 0.14, type: 'triangle' });
+    this.noise({ dur: 0.18, vol: 0.14, freq: 2600, to: 700, q: 0.8, delay: 0.015 });
+    if (perfect) {
+      // Pentatonik: jeder weitere Volltreffer klingt eine Stufe höher
+      const scale = [0, 2, 4, 7, 9, 12, 14, 16, 19];
+      const f = 784 * Math.pow(2, scale[Math.min(step, scale.length - 1)] / 12);
+      this.tone({ freq: f, dur: 0.55, vol: 0.085, type: 'triangle', delay: 0.02, send: 0.75 });
+      this.tone({ freq: f * 1.5, dur: 0.4, vol: 0.045, delay: 0.06, send: 0.8 });
+    }
+  }
+
+  /** Der Stamm gibt nach: knarrende, immer dichtere Faserrisse und ein tiefes Ächzen */
+  treeCreak(): void {
+    let d = 0;
+    for (let i = 0; i < 16; i++) {
+      d += 0.085 * Math.pow(0.9, i) + Math.random() * 0.012;
+      this.noise({ dur: 0.05, vol: 0.14 + i * 0.012, freq: 420 + i * 45 + Math.random() * 160, to: 300, q: 11, type: 'bandpass', delay: d, send: 0.2 });
+    }
+    this.tone({ freq: 74, to: 116, dur: 0.95, vol: 0.13, type: 'sawtooth', attack: 0.3, send: 0.3 });
+    this.tone({ freq: 77, to: 121, dur: 0.95, vol: 0.08, type: 'square', attack: 0.4 });
+    this.noise({ dur: 0.07, vol: 0.34, freq: 1800, q: 2, type: 'bandpass', delay: 0.72 });
+  }
+
+  /** Aufprall: Wumms, brechende Äste, Blätterrauschen */
+  treeCrash(): void {
+    this.tone({ freq: 96, to: 24, dur: 0.95, vol: 0.75, send: 0.3 });
+    this.tone({ freq: 52, to: 30, dur: 0.8, vol: 0.4, type: 'triangle' });
+    this.noise({ dur: 0.75, vol: 0.6, freq: 1500, to: 60, q: 0.5, send: 0.5 });
+    this.noise({ dur: 1.3, vol: 0.2, freq: 5200, to: 2200, q: 0.7, type: 'bandpass', attack: 0.06, send: 0.4 });
+    for (let i = 0; i < 9; i++) {
+      this.noise({ dur: 0.05, vol: 0.24, freq: 900 + Math.random() * 2400, q: 4, type: 'bandpass', delay: 0.03 + i * 0.055 + Math.random() * 0.03, send: 0.3 });
+    }
+  }
+
+  /** Stämme geborgen: warmer, hölzerner Dreiklang nach oben */
+  logsGet(): void {
+    [262, 330, 392, 523, 659].forEach((f, i) => {
+      this.tone({ freq: f, to: f * 0.995, dur: 0.5, vol: 0.13, type: 'sine', delay: i * 0.075, send: 0.6 });
+      this.tone({ freq: f * 4, dur: 0.07, vol: 0.035, type: 'sine', delay: i * 0.075 });
+      this.noise({ dur: 0.035, vol: 0.12, freq: f * 3, q: 8, type: 'bandpass', delay: i * 0.075 });
+    });
+    this.tone({ freq: 65, to: 131, dur: 0.8, vol: 0.18, attack: 0.1 });
+  }
+
+  /** Schmiedehammer: drei Schläge, dann ein langes Klingen */
+  anvil(): void {
+    [0, 0.2, 0.4].forEach((d, i) => {
+      this.noise({ dur: 0.07, vol: 0.34, freq: 3400, type: 'highpass', delay: d });
+      this.tone({ freq: 880 * (1 + i * 0.02), dur: i === 2 ? 1.3 : 0.3, vol: 0.09, type: 'triangle', delay: d, send: 0.8 });
+      this.tone({ freq: 2350, dur: i === 2 ? 1 : 0.22, vol: 0.05, delay: d, send: 0.8 });
+      this.tone({ freq: 140, to: 60, dur: 0.14, vol: 0.3, delay: d });
+    });
+    this.noise({ dur: 0.9, vol: 0.12, freq: 6000, to: 1500, q: 0.8, type: 'highpass', delay: 0.44, send: 0.7 });
   }
 
   // ------------------------------------------------- Superattacken

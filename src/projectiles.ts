@@ -27,6 +27,12 @@ export interface ShotOpts {
   returns?: boolean;
   onHit?: OnHit;
   life?: number;
+  /** Diese Gegner-IDs werden nicht (nochmal) getroffen */
+  skip?: number[];
+  /** Mutationen: bei jedem getroffenen Gegner */
+  onStrike?: (e: Enemy, pos: THREE.Vector3) => void;
+  /** Mutationen: wo das Geschoss liegen bleibt (e = in diesem Gegner) */
+  onEnd?: (pos: THREE.Vector3, e: Enemy | null) => void;
 }
 
 interface Shot {
@@ -55,8 +61,14 @@ interface Shot {
   color: number;
   radius: number;
   fxT: number;
+  /** Winterauge: Takt der Frostblitze */
+  zapT: number;
   hit: Set<number>;
   graze: number;
+  onStrike?: ShotOpts['onStrike'];
+  onEnd?: ShotOpts['onEnd'];
+  /** zuletzt getroffener Gegner */
+  last: Enemy | null;
 }
 
 /** So weit hinter dem ersten Gegner (plus Körperradius) reicht ein Durchschuss */
@@ -110,6 +122,8 @@ const HIT_RADIUS: Record<ProjKind, number> = {
   crystal: 0.22,
   lightning: 0,
   firewave: 1.5,
+  cannonball: 0.55,
+  orb: 0.75,
 };
 
 const basic = (c: number, k = 1.6) => new THREE.MeshBasicMaterial({ color: new THREE.Color(c).multiplyScalar(k) });
@@ -219,6 +233,26 @@ export class ProjectileManager {
         }
         break;
       }
+      case 'cannonball': {
+        spinner.add(new THREE.Mesh(new THREE.SphereGeometry(0.28, 14, 10), new THREE.MeshStandardMaterial({ color: 0x2a262c, roughness: 0.4, metalness: 0.9, emissive: 0x2a0e02 })));
+        for (const rx of [0, Math.PI / 2]) {
+          const band = new THREE.Mesh(new THREE.TorusGeometry(0.285, 0.028, 6, 26), basic(0xff8a2a, 3));
+          band.rotation.x = rx;
+          spinner.add(band);
+        }
+        break;
+      }
+      case 'orb': {
+        spinner.add(new THREE.Mesh(new THREE.IcosahedronGeometry(0.27, 1), basic(0xe8fbff, 2.6)));
+        const cage = new THREE.Mesh(new THREE.IcosahedronGeometry(0.52, 1), new THREE.MeshBasicMaterial({ color: new THREE.Color(0x8fe6ff).multiplyScalar(1.6), wireframe: true, transparent: true, opacity: 0.55 }));
+        spinner.add(cage);
+        for (const tilt of [0.5, -0.8]) {
+          const ring = new THREE.Mesh(new THREE.TorusGeometry(0.66, 0.018, 5, 40), basic(0x9fe8ff, 2.4));
+          ring.rotation.set(Math.PI / 2 + tilt, tilt, 0);
+          spinner.add(ring);
+        }
+        break;
+      }
       default:
         break;
     }
@@ -266,8 +300,10 @@ export class ProjectileManager {
         color: 0xffffff,
         radius: 0.3,
         fxT: 0,
+        zapT: 0,
         hit: new Set<number>(),
         graze: 0,
+        last: null,
       };
       this.shots.push(s);
     }
@@ -292,11 +328,16 @@ export class ProjectileManager {
     s.color = o.color;
     s.radius = HIT_RADIUS[o.kind] * (o.charged && o.kind !== 'lance' ? 1.25 : 1);
     s.fxT = 0;
+    s.zapT = 0.15;
     s.hit.clear();
+    if (o.skip) for (const id of o.skip) s.hit.add(id);
     s.graze = o.graze ?? 0;
+    s.onStrike = o.onStrike;
+    s.onEnd = o.onEnd;
+    s.last = null;
     const gm = s.glow.material as THREE.SpriteMaterial;
     gm.color.setHex(o.color);
-    const big = o.kind === 'fireball' || o.kind === 'firewave' ? 2.4 : o.kind === 'lance' || o.kind === 'javelin' ? 1.6 : 0.9;
+    const big = o.kind === 'fireball' || o.kind === 'firewave' ? 2.4 : o.kind === 'orb' ? 3 : o.kind === 'cannonball' ? 2 : o.kind === 'lance' || o.kind === 'javelin' ? 1.6 : 0.9;
     s.glow.scale.setScalar(big * (o.charged ? 1.5 : 1));
     gm.opacity = o.charged ? 0.85 : 0.5;
     s.spinner.scale.setScalar(o.charged && o.kind !== 'lance' ? 1.35 : 1);
@@ -310,7 +351,7 @@ export class ProjectileManager {
   /** Steht in Flugrichtung direkt hinter `first` noch jemand? */
   private enemyBehind(game: Game, first: Enemy, nx: number, nz: number, skip: Set<number>): boolean {
     for (const o of game.enemies.list) {
-      if (o.dead || o === first || skip.has(o.id)) continue;
+      if (o.gone || o === first || skip.has(o.id)) continue;
       const dx = o.pos.x - first.pos.x;
       const dz = o.pos.z - first.pos.z;
       const ahead = dx * nx + dz * nz;
@@ -329,10 +370,11 @@ export class ProjectileManager {
     onHit?: OnHit,
     skip?: Set<number>,
     kind: 'fire' | 'light' | 'frost' | 'shock' | 'earth' = onHit?.burn ? 'fire' : onHit?.slow ? 'frost' : 'light',
+    onStrike?: ShotOpts['onStrike'],
   ): void {
     let n = 0;
     for (const e of game.enemies.list) {
-      if (e.dead || (skip && skip.has(e.id))) continue;
+      if (e.gone || (skip && skip.has(e.id))) continue;
       const dx = e.pos.x - p.x;
       const dz = e.pos.z - p.z;
       const d = Math.hypot(dx, dz);
@@ -342,6 +384,7 @@ export class ProjectileManager {
       const nz = dz / (d || 1);
       game.damageEnemy(e, dmg * fall, false, nx, nz, 11, 'bow', { kind: 'blunt', color, launch: radius > 2.4 ? 7 : 4.5, heavy: radius > 2.4, power: 0.9 });
       if (onHit) game.applyOnHit(e, onHit, dmg * fall);
+      onStrike?.(e, p);
       n++;
     }
     game.effects.explosion(p, radius, color, kind);
@@ -349,7 +392,6 @@ export class ProjectileManager {
     game.audio.explosion(clamp(radius / 3.5, 0.45, 1.2));
     if (n > 0) {
       game.ui.hitmark();
-      game.hitStop(Math.min(0.11, 0.04 + n * 0.012));
     }
   }
 
@@ -365,6 +407,7 @@ export class ProjectileManager {
     color = 0x7fd0ff,
     onHit?: OnHit,
     exclude?: number,
+    onStrike?: ShotOpts['onStrike'],
   ): void {
     const hit = new Set<number>();
     if (exclude !== undefined) hit.add(exclude);
@@ -387,6 +430,7 @@ export class ProjectileManager {
       game.damageEnemy(cur, d, crit, dx / l, dz / l, 3, 'bow', { kind: 'magic', color, power: 0.8 });
       if (onHit) game.applyOnHit(cur, { ...onHit, chain: 0 }, d);
       game.applySlow(cur, 0.3, 0.5);
+      onStrike?.(cur, target);
       game.effects.burst(target, color, 6, 3, { up: 0.5, life: 0.3, size: 0.1 });
       if (jumps-- <= 0) break;
       src = target;
@@ -394,7 +438,7 @@ export class ProjectileManager {
       let best: Enemy | null = null;
       let bd = 8 * 8;
       for (const e of game.enemies.list) {
-        if (e.dead || hit.has(e.id)) continue;
+        if (e.gone || hit.has(e.id)) continue;
         const ex = e.pos.x - cur.pos.x;
         const ez = e.pos.z - cur.pos.z;
         const dd = ex * ex + ez * ez;
@@ -412,7 +456,7 @@ export class ProjectileManager {
     let best: Enemy | null = null;
     let bd = maxD * maxD;
     for (const e of game.enemies.list) {
-      if (e.dead || (skip && skip.has(e.id))) continue;
+      if (e.gone || (skip && skip.has(e.id))) continue;
       const dx = e.pos.x - p.x;
       const dz = e.pos.z - p.z;
       if (ahead && dx * ahead.x + dz * ahead.z < 0) continue;
@@ -425,14 +469,17 @@ export class ProjectileManager {
     return best;
   }
 
-  private deactivate(s: Shot): void {
+  private deactivate(s: Shot, at: THREE.Vector3 | null = null): void {
     s.active = false;
     s.group.visible = false;
+    const end = s.onEnd;
+    s.onEnd = undefined;
+    if (at) end?.(at, s.last);
   }
 
   private impact(game: Game, s: Shot, p: THREE.Vector3): void {
     if (s.explode > 0) {
-      this.explodeAt(game, p, s.explode, s.dmg * 0.8, s.color, s.onHit, s.hit);
+      this.explodeAt(game, p, s.explode, s.dmg * 0.8, s.color, s.onHit, s.hit, undefined, s.onStrike);
     } else {
       game.effects.sparks(p, 0, 0.8, 0, s.color, 5, 5, 0.9);
       game.effects.dust(p, 2, 0.25, 0x9a8670, 0.6);
@@ -472,7 +519,7 @@ export class ProjectileManager {
           s.life = 3;
         } else {
           if (s.explode > 0) this.impact(game, s, s.pos);
-          this.deactivate(s);
+          this.deactivate(s, s.pos);
           continue;
         }
       }
@@ -481,12 +528,16 @@ export class ProjectileManager {
       const ground = game.world.heightAt(s.pos.x, s.pos.z);
       if (s.kind === 'firewave') {
         s.pos.y = ground + 0.35;
+      } else if (s.kind === 'orb' && s.pos.y < ground + 1.1) {
+        // die Frostkugel schwebt über das Gelände
+        s.pos.y = ground + 1.1;
+        s.vel.y = Math.max(0, s.vel.y);
       } else if (s.kind === 'chakram' && s.pos.y < ground + 0.6) {
         s.pos.y = ground + 0.6;
         s.vel.y = Math.abs(s.vel.y) * 0.3;
       } else if (s.pos.y < ground + 0.05) {
         this.impact(game, s, s.pos);
-        this.deactivate(s);
+        this.deactivate(s, s.pos);
         continue;
       }
 
@@ -496,7 +547,7 @@ export class ProjectileManager {
       if (block) {
         this.tmpPoint.set(block.x, block.y, block.z);
         const sticks = (s.kind === 'arrow' || s.kind === 'bolt') && s.explode <= 0;
-        if (s.explode > 0 && s.pierce <= 0) {
+        if (s.explode > 0 && (s.pierce <= 0 || s.kind === 'orb')) {
           this.impact(game, s, this.tmpPoint);
         } else {
           game.effects.sparks(this.tmpPoint, block.nx, 0.8, block.nz, s.color, 4, 5, 0.9);
@@ -512,7 +563,7 @@ export class ProjectileManager {
           }
           game.audio.thud(0.45);
         }
-        this.deactivate(s);
+        this.deactivate(s, this.tmpPoint);
         continue;
       }
 
@@ -521,7 +572,7 @@ export class ProjectileManager {
       while (s.active && guard++ < 10) {
         let best: { e: Enemy; t: number } | null = null;
         for (const e of game.enemies.list) {
-          if (e.dead || s.hit.has(e.id)) continue;
+          if (e.gone || s.hit.has(e.id)) continue;
           const cy = e.pos.y + e.height * 0.52;
           const rr = Math.max(e.radius * 0.9, 0.55) + s.radius;
           const c = closestOnSegment(s.prev.x, s.prev.y, s.prev.z, s.pos.x, s.pos.y, s.pos.z, e.pos.x, cy, e.pos.z);
@@ -535,7 +586,7 @@ export class ProjectileManager {
         const nz = s.vel.z / len;
         this.tmpPoint.lerpVectors(s.prev, s.pos, best.t);
         const big = s.charged || s.kind === 'javelin' || s.kind === 'lance' || s.kind === 'axe';
-        const magic = s.kind === 'fireball' || s.kind === 'skull' || s.kind === 'crystal' || s.kind === 'shard' || s.kind === 'firewave';
+        const magic = s.kind === 'orb' || s.kind === 'fireball' || s.kind === 'skull' || s.kind === 'crystal' || s.kind === 'shard' || s.kind === 'firewave';
         // Pfeile und Bolzen, die hier enden, bleiben sichtbar stecken – sonst wirkt es, als flögen sie durch
         const behind = s.graze > 0 && s.pierce <= 0 && this.enemyBehind(game, e, nx, nz, s.hit);
         const stops = (s.kind === 'arrow' || s.kind === 'bolt') && s.pierce <= 0 && !behind && s.bounce <= 0 && !s.returns;
@@ -551,18 +602,17 @@ export class ProjectileManager {
           launch: s.charged ? 4 : 0,
         });
         if (s.onHit) game.applyOnHit(e, s.onHit, s.dmg);
+        s.last = e;
+        s.onStrike?.(e, this.tmpPoint);
         game.audio.arrowHit(big);
         game.ui.hitmark();
         if (big) {
-          game.hitStop(s.charged ? 0.1 : 0.055);
           game.shake(s.charged ? 0.3 : 0.14);
           game.kick(nx, 0, nz, s.charged ? 1.8 : 0.8);
-        } else if (s.kind === 'arrow') {
-          game.hitStop(0.03);
         }
         if (s.explode > 0 && s.pierce <= 0 && s.bounce <= 0) {
           this.impact(game, s, this.tmpPoint);
-          this.deactivate(s);
+          this.deactivate(s, this.tmpPoint);
           break;
         }
         if (s.bounce > 0) {
@@ -589,9 +639,11 @@ export class ProjectileManager {
         if (s.returns) {
           s.returning = true;
           s.life = 3;
+          s.onEnd?.(this.tmpPoint, e);
+          s.onEnd = undefined;
           break;
         }
-        this.deactivate(s);
+        this.deactivate(s, this.tmpPoint);
         break;
       }
       if (!s.active) continue;
@@ -606,9 +658,37 @@ export class ProjectileManager {
       else if (s.kind === 'chakram') s.spinner.rotation.y += dt * 24;
       else if (s.kind === 'fireball') s.spinner.rotation.set(s.life * 9, s.life * 7, 0);
       else if (s.kind === 'shard' || s.kind === 'crystal' || s.kind === 'lance') s.spinner.rotation.z += dt * 10;
+      else if (s.kind === 'cannonball') s.spinner.rotation.x += dt * 9;
+      else if (s.kind === 'orb') {
+        s.spinner.rotation.y += dt * 3.2;
+        s.spinner.rotation.x += dt * 1.7;
+        this.zap(dt, game, s);
+      }
 
       this.emitTrail(dt, game, s);
     }
+  }
+
+  /** Winterauge: Frostblitze auf alles in der Nähe der Kugel. */
+  private zap(dt: number, game: Game, s: Shot): void {
+    s.zapT -= dt;
+    if (s.zapT > 0) return;
+    s.zapT = 0.34;
+    const range = s.charged ? 6.8 : 5;
+    const near = game.enemies.list
+      .filter((e) => !e.gone)
+      .map((e) => ({ e, d: Math.hypot(e.pos.x - s.pos.x, e.pos.z - s.pos.z) - e.radius }))
+      .filter((x) => x.d < range)
+      .sort((a, b) => a.d - b.d)
+      .slice(0, s.charged ? 6 : 3);
+    for (const { e } of near) {
+      const at = new THREE.Vector3(e.pos.x, e.pos.y + e.height * 0.55, e.pos.z);
+      game.effects.bolt(s.pos, at, s.color, 0.04, 0.16);
+      game.effects.glint(at.x, at.y, at.z, 0xe8fbff, 0.9, 0.1);
+      game.damageEnemy(e, s.dmg * 0.45, false, 0, 0, 0, 'bow', { kind: 'magic', color: s.color, power: 0.35 });
+      if (s.onHit) game.applyOnHit(e, s.onHit, s.dmg * 0.45);
+    }
+    if (near.length) game.audio.beamTick();
   }
 
   /** Steckender Pfeil: Schaft, Federn – geteilte Geometrie für alle. */
@@ -647,7 +727,14 @@ export class ProjectileManager {
     }
     s.fxT -= dt;
     if (s.fxT > 0) return;
-    if (s.kind === 'fireball') {
+    if (s.kind === 'cannonball') {
+      s.fxT = 0.03;
+      fx.smoke(s.pos, 1, 0.2, 0x241a16, 0.45);
+      fx.burst(s.pos, 0xff8a2a, 3, 1.8, { up: 0.4, life: 0.3, size: 0.13, gravity: 2, drag: 2 });
+    } else if (s.kind === 'orb') {
+      s.fxT = 0.05;
+      fx.burst(s.pos, 0xbff0ff, 2, 1.6, { up: 0.2, life: 0.55, size: 0.09, gravity: 3, drag: 2 });
+    } else if (s.kind === 'fireball') {
       s.fxT = 0.02;
       fx.burst(s.pos, s.charged ? 0xffb04a : 0xff6a1a, 2, 1.2, { up: 0.6, life: 0.35, size: s.charged ? 0.22 : 0.15, gravity: -2, drag: 2 });
       if (s.charged) fx.smoke(s.pos, 1, 0.3, 0x2a1c14, 0.35);
@@ -664,6 +751,27 @@ export class ProjectileManager {
       fx.burst(s.pos, s.color, 2, 1.6, { up: 0.2, life: 0.3, size: 0.09, gravity: 0, drag: 3 });
     } else {
       s.fxT = 1;
+    }
+  }
+
+  /** Konterklinge: gegnerische Geschosse vor dem Spieler zurückschlagen. */
+  deflect(game: Game, p: THREE.Vector3, radius: number, yaw: number): void {
+    for (const s of this.enemyShots) {
+      if (!s.active) continue;
+      const dx = s.pos.x - p.x;
+      const dz = s.pos.z - p.z;
+      const d = Math.hypot(dx, dz);
+      if (d > radius || (d > 2 && (dx * Math.sin(yaw) + dz * Math.cos(yaw)) / d < -0.2)) continue;
+      s.active = false;
+      s.mesh.visible = false;
+      const t = this.nearestEnemy(game, s.pos, 45);
+      const dir = t ? new THREE.Vector3(t.pos.x - s.pos.x, t.pos.y + t.height * 0.55 - s.pos.y, t.pos.z - s.pos.z) : new THREE.Vector3(dx, 0, dz);
+      dir.normalize();
+      this.spawnShot({ kind: 'lance', origin: s.pos.clone(), dir, speed: 55, dmg: Math.max(90, game.player.meleeDamage * 4), crit: true, pierce: 2, knock: 9, color: 0xffe9a8, charged: true });
+      game.effects.glint(s.pos.x, s.pos.y, s.pos.z, 0xffe9a8, 3, 0.18);
+      game.effects.sparks(s.pos, dir.x, 0.3, dir.z, 0xffe9a8, 14, 12, 0.6);
+      game.audio.crit();
+      game.shake(0.3);
     }
   }
 

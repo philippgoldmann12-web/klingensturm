@@ -70,11 +70,11 @@ void main() {
     float k = clamp((u - tail) / max(head - tail, 0.001), 0.0, 1.0);
     float thick = pow(max(0.0, sin(pow(k, 0.8) * 3.14159)), 0.7) * step(tail, u) * step(u, head);
     float body = smoothstep(0.97 - thick * 0.9, 0.97, v);
-    body = body * body * (1.0 - smoothstep(0.965, 0.995, v));
+    body = body * body * body * (1.0 - smoothstep(0.965, 0.995, v));
     float inner = 0.965 - thick * 0.085;
     float edge = smoothstep(inner - 0.035, inner, v) * (1.0 - smoothstep(0.975, 0.997, v));
     float streak = 0.82 + 0.18 * noise(vec2(v * 7.0 + uSeed, u * 1.5));
-    a = (body * 0.62 * streak + edge) * smoothstep(0.0, 0.18, thick) * (1.0 - smoothstep(0.62, 1.0, uProg));
+    a = (body * 0.5 * streak + edge) * smoothstep(0.0, 0.18, thick) * (1.0 - smoothstep(0.62, 1.0, uProg));
     hot = edge * (1.0 - smoothstep(0.35, 0.8, uProg));
   } else if (uMode < 1.5) {
     // Stichstrahl: heller Kern, weiche Flanken
@@ -93,7 +93,7 @@ void main() {
     float n = noise(vec2(u * 46.0 + uSeed, v * 3.0 - uProg * 4.0));
     float edge = smoothstep(0.82, 0.95, v) * (1.0 - smoothstep(0.96, 1.0, v));
     float veil = pow(v, 3.0) * (1.0 - smoothstep(0.93, 1.0, v)) * (0.25 + 0.75 * n);
-    a = (edge + veil * 0.55) * pow(max(0.0, 1.0 - uProg), 1.4);
+    a = (edge + veil * 0.24) * pow(max(0.0, 1.0 - uProg), 1.4);
     hot = edge * (1.0 - uProg);
   } else {
     // Warnfläche: füllt sich von innen, Rand pulsiert
@@ -109,9 +109,9 @@ void main() {
   if (a < 0.004) discard;
   // Farbe sättigen, damit blasse Waffenfarben nicht zu Weiß verbrennen
   vec3 base = pow(uColor, vec3(1.6));
-  vec3 col = mix(base, vec3(1.0), clamp(hot, 0.0, 1.0) * 0.55);
-  // vormultipliziert: leuchtet additiv und deckt leicht ab, damit es auch vor hellem Boden steht
-  gl_FragColor = vec4(col * uBoost * 0.78 * a, a * 0.55);
+  vec3 col = mix(base, vec3(1.0), clamp(hot, 0.0, 1.0) * 0.38);
+  // vormultipliziert: leuchtet additiv und deckt ab – Farbe bleibt Farbe statt zu Weiß zu summieren
+  gl_FragColor = vec4(col * uBoost * 0.66 * a, a * 0.62);
 }
 `;
 

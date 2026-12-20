@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Ribbons } from './vfx/ribbon';
 import { TAU, clamp, easeOutCubic } from './math';
 import { Debris } from './vfx/debris';
 import { Decals } from './vfx/decals';
@@ -107,7 +108,11 @@ export class Effects {
   /** Bildschirm-Verzerrung (Druckwelle) – vom Spiel verdrahtet. */
   onShockwave: ((pos: THREE.Vector3, strength: number, size: number) => void) | null = null;
 
+  /** Leuchtbänder (Schweife, Strahlen, Ketten) */
+  readonly ribbons: Ribbons;
+
   constructor(private scene: THREE.Scene) {
+    this.ribbons = new Ribbons(scene);
     this.haze = new ParticleLayer(scene, 900, THREE.NormalBlending, 3);
     this.add = new ParticleLayer(scene, 4200, THREE.AdditiveBlending, 7);
     this.shapes = new Shapes(scene);
@@ -331,11 +336,11 @@ export class Effects {
   impact(p: THREE.Vector3, dx: number, dz: number, color: number, power: number, kind: HitKind, swipe = 1, lead = true): void {
     const { x, y, z } = p;
     // Bei Flächentreffern bekommt nur der erste Gegner den vollen Blitz – sonst addiert sich alles zu Weiß
-    const flash = lead ? 1 : 0.4;
-    const many = lead ? 1 : 0.4; // Funkenmenge
-    this.glow(x, y, z, 0xffffff, 0.3 * power * flash, 0.05, 1.5, 1.2);
-    this.glow(x, y, z, color, 0.8 * power * flash, 0.1, 0.8, 1.3, 0.35);
-    this.add.emit({ x, y, z, life: 0.08, size: 1.25 * power * flash, grow: 1.3, color: 0xfff0d0, boost: 1.35, type: PType.star, rot: Math.random() * TAU });
+    const flash = lead ? 1 : 0.22;
+    const many = lead ? 0.8 : 0.3; // Funkenmenge
+    this.glow(x, y, z, 0xffffff, 0.22 * power * flash, 0.05, 1.2, 1.2);
+    this.glow(x, y, z, color, 0.7 * power * flash, 0.1, 0.8, 1.3, 0.3);
+    this.add.emit({ x, y, z, life: 0.08, size: 0.85 * power * flash, grow: 1.3, color, boost: 1.5, type: PType.star, rot: Math.random() * TAU });
     if (kind === 'slash' && swipe !== 0) {
       // Schnittlinie quer durch den Gegner
       const tx = -dz * swipe;
@@ -434,7 +439,7 @@ export class Effects {
       this.embers(ground, color, Math.round(radius * 7), radius * 0.7, 3.2);
       this.smoke(ground, Math.round(4 + radius), radius * 0.6);
       this.decals.add('scorch', p.x, p.z, radius * 1.9, { color: 0x0a0604, opacity: 0.75, life: 11 });
-      this.decals.add('crack', p.x, p.z, radius * 1.35, { color: 0xff6a1a, glow: true, boost: 2.2, opacity: 0.9, life: 2.2 });
+      this.decals.add('crack', p.x, p.z, radius * 0.9, { color: 0xff6a1a, glow: true, boost: 1.4, opacity: 0.45, life: 1.1 });
     } else if (kind === 'frost') {
       this.decals.add('frost', p.x, p.z, radius * 2.1, { color: 0xbfefff, opacity: 0.7, life: 8, fadeIn: 0.18, grow: true });
       this.shards(ground, 0xc8f4ff, Math.round(radius * 5), radius);
@@ -661,6 +666,7 @@ export class Effects {
     this.shapes.clear();
     this.decals.clear();
     this.debris.clear();
+    this.ribbons.clear();
   }
 
   // ----------------------------------------------------------- Update
@@ -669,6 +675,7 @@ export class Effects {
     this.add.update(dt);
     this.haze.update(dt);
     this.shapes.update(dt);
+    this.ribbons.update(dt);
     this.decals.update(dt);
     this.debris.update(dt);
 
@@ -716,7 +723,7 @@ export class Effects {
       const grow = easeOutCubic(Math.min(1, p * 3));
       const rx = fx.radius * (0.4 + 0.6 * grow) * (1 - p * p * 0.6);
       fx.mesh.scale.set(rx, fx.height * (0.55 + 0.45 * grow), rx);
-      fx.mat.uniforms.uAlpha.value = (1 - p) * 0.9;
+      fx.mat.uniforms.uAlpha.value = (1 - p) * 0.72;
       fx.mat.uniforms.uTime.value = this.time;
     }
 

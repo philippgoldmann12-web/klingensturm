@@ -8,7 +8,7 @@ import { makeGlowTexture } from './textures';
 /**
  * Superattacken ("Ultimates").
  *
- * Alle 10 Stufen wählt man eine aus drei. Aufgeladen wird durch Kills, ausgelöst
+ * Ab Stufe 7 (danach bei 20, 30, …) wählt man eine aus drei. Aufgeladen wird durch Kills, ausgelöst
  * mit Q. Jede Superattacke ist eine kleine Inszenierung mit Intro (Zeit friert
  * ein, Schriftbanner, Welt verdunkelt sich), Hauptphase und großem Finale.
  * Nimmt man dieselbe Attacke erneut, steigt sie eine Stufe (mehr Schaden,
@@ -16,6 +16,13 @@ import { makeGlowTexture } from './textures';
  */
 
 export type SuperKind = 'meteor' | 'thunder' | 'blades' | 'frost' | 'sunlance' | 'void';
+export const FIRST_SUPER_LEVEL = 7;
+
+/** Bringt diese Stufe eine Superattacken-Wahl? */
+export function isSuperLevel(level: number): boolean {
+  return level === FIRST_SUPER_LEVEL || (level >= 20 && level % 10 === 0);
+}
+
 export type SuperPoseKind = 'raise' | 'plunge' | 'iai' | 'slash' | 'cast';
 
 export interface SuperDef {
@@ -34,7 +41,7 @@ export const SUPERS: SuperDef[] = [
     id: 'meteor',
     name: 'Himmelsbrecher',
     title: 'Der Himmel stürzt ein',
-    icon: '☄️',
+    icon: 's-meteor',
     color: 0xff7a2a,
     color2: 0xffd27a,
     desc: 'Ein Meteorhagel prasselt auf die Horde nieder – zum Schluss schlägt ein gewaltiger Himmelskörper ein.',
@@ -43,7 +50,7 @@ export const SUPERS: SuperDef[] = [
     id: 'thunder',
     name: 'Zorn des Donnergotts',
     title: 'Der Sturm gehorcht',
-    icon: '⚡',
+    icon: 's-thunder',
     color: 0x7fd0ff,
     color2: 0xe8f8ff,
     desc: 'Du schwebst empor, Dutzende Blitze schlagen in die Gegner ein und lähmen sie. Finale: eine Donnersäule mit gewaltiger Schockwelle.',
@@ -52,7 +59,7 @@ export const SUPERS: SuperDef[] = [
     id: 'blades',
     name: 'Tausend Klingen',
     title: 'Die Zeit steht still',
-    icon: '⚔️',
+    icon: 's-blades',
     color: 0xb48cff,
     color2: 0xffffff,
     desc: 'Die Zeit gefriert. Du zuckst von Gegner zu Gegner und zeichnest Schnitte in die Luft – dann zerbricht alles auf einmal.',
@@ -61,7 +68,7 @@ export const SUPERS: SuperDef[] = [
     id: 'frost',
     name: 'Eiszeit',
     title: 'Alles erstarrt',
-    icon: '❄️',
+    icon: 's-frost',
     color: 0x9ff0ff,
     color2: 0xffffff,
     desc: 'Eine Frostwelle schießt über das Land, friert jeden Gegner in Eiskristallen ein – und lässt sie dann zerspringen.',
@@ -70,7 +77,7 @@ export const SUPERS: SuperDef[] = [
     id: 'sunlance',
     name: 'Sonnenlanze',
     title: 'Licht, das alles verbrennt',
-    icon: '☀️',
+    icon: 's-sunlance',
     color: 0xffb84a,
     color2: 0xfff4d0,
     desc: 'Du bündelst Sonnenlicht zu einem riesigen Strahl, den du mit der Maus über das Schlachtfeld ziehst.',
@@ -79,7 +86,7 @@ export const SUPERS: SuperDef[] = [
     id: 'void',
     name: 'Leerenstrudel',
     title: 'Die Leere hungert',
-    icon: '🌀',
+    icon: 's-void',
     color: 0xa05cff,
     color2: 0xff7af0,
     desc: 'Ein schwarzes Loch reißt alle Gegner in seinen Schlund, zermalmt sie – und kollabiert in einer violetten Explosion.',
@@ -121,7 +128,8 @@ void main() {
   vec3 side = cross(uDir, toCam);
   float sl = length(side);
   side = sl > 0.001 ? side / sl : vec3(1.0, 0.0, 0.0);
-  float w = uWidth * (0.45 + 0.55 * smoothstep(0.0, 0.06, along)) * (1.0 + along * 0.5);
+  // nah an der Kamera schmal, sonst deckt der Strahl das halbe Bild zu
+  float w = uWidth * (0.2 + 0.8 * smoothstep(0.0, 0.28, along)) * (1.0 + along * 0.5);
   vec3 wp = P + side * position.x * w;
   vUv = vec2(position.x, along);
   gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
@@ -140,8 +148,8 @@ void main() {
   float core = exp(-pow((x + wobble * 0.3) * 7.0, 2.0));
   float flow = 0.75 + 0.25 * sin(along * 140.0 - uTime * 70.0) * sin(along * 37.0 - uTime * 23.0);
   float ends = smoothstep(0.0, 0.02, along) * (1.0 - smoothstep(0.93, 1.0, along));
-  vec3 col = uColor * outer * flow * 1.7 + vec3(1.0, 0.97, 0.9) * core * 2.6;
-  float a = clamp((outer * 0.75 + core) * ends * uAlpha, 0.0, 1.0);
+  vec3 col = pow(uColor, vec3(1.5)) * outer * flow * 0.95 + vec3(1.0, 0.93, 0.76) * core * 1.45;
+  float a = clamp((outer * 0.6 + core) * ends * uAlpha, 0.0, 1.0);
   gl_FragColor = vec4(col * ends * uAlpha, a);
 }
 `;
@@ -511,7 +519,7 @@ export class SuperSystem {
 
   // ------------------------------------------------------ Schaden
   private hit(game: Game, e: Enemy, dmg: number, fromX: number, fromZ: number, opts: { launch?: number; knock?: number; color?: number; kind?: 'magic' | 'blunt' | 'slash' } = {}): void {
-    if (e.dead) return;
+    if (e.gone) return;
     const dx = e.pos.x - fromX;
     const dz = e.pos.z - fromZ;
     const l = Math.hypot(dx, dz) || 1;
@@ -528,7 +536,7 @@ export class SuperSystem {
   private blast(game: Game, p: THREE.Vector3, radius: number, dmg: number, opts: { launch?: number; stun?: number; slow?: number; burn?: number; color?: number } = {}): number {
     let n = 0;
     for (const e of game.enemies.list) {
-      if (e.dead) continue;
+      if (e.gone) continue;
       const d = Math.hypot(e.pos.x - p.x, e.pos.z - p.z);
       if (d - e.radius > radius) continue;
       const fall = 1 - clamp(d / (radius + e.radius), 0, 1) * 0.35;
@@ -542,7 +550,7 @@ export class SuperSystem {
   }
 
   private enemiesNear(game: Game, p: THREE.Vector3, range: number): Enemy[] {
-    return game.enemies.list.filter((e) => !e.dead && Math.hypot(e.pos.x - p.x, e.pos.z - p.z) < range);
+    return game.enemies.list.filter((e) => !e.gone && Math.hypot(e.pos.x - p.x, e.pos.z - p.z) < range);
   }
 
   /** gewaltiger Einschlag mit allem, was das Effektsystem hergibt */
@@ -564,10 +572,9 @@ export class SuperSystem {
     fx.sparks(this.tmp2.set(p.x, gy + 1, p.z), 0, 1, 0, color2, 60, 20, 1.2);
     fx.flashLight(g, color, 160, radius * 4, 0.9);
     game.postfx.shockwave(this.tmp2.set(p.x, gy + 1, p.z), 1.3, radius * 2);
-    game.screenFlash(color2, 0.65);
+    game.screenFlash(color2, 0.32);
     game.shake(1.2);
     game.punch(-7);
-    game.hitStop(0.14);
     game.slowMo(0.9, 0.22, 0.5);
     game.audio.superImpact(radius);
   }
@@ -889,7 +896,7 @@ export class SuperSystem {
         this.spawnCrystal(game, r.center.x + Math.cos(a) * d, r.center.z + Math.sin(a) * d, 0.8 + Math.random() * 2.4, a);
       }
       for (const e of game.enemies.list) {
-        if (e.dead || r.frozen.has(e)) continue;
+        if (e.gone || r.frozen.has(e)) continue;
         if (Math.hypot(e.pos.x - r.center.x, e.pos.z - r.center.z) > radius) continue;
         r.frozen.add(e);
         e.applyStun(4.2);
@@ -907,7 +914,7 @@ export class SuperSystem {
     // Zerspringen
     if (this.at(r, 3.35)) {
       for (const e of r.frozen) {
-        if (e.dead) continue;
+        if (e.gone) continue;
         this.hit(game, e, r.dmg * 2.3, r.center.x, r.center.z, { launch: 6, knock: 10, kind: 'blunt', color: 0xbff6ff });
         fx.shards(this.tmp.set(e.pos.x, e.pos.y + e.height * 0.5, e.pos.z), 0xcff6ff, 10, 2);
       }
@@ -991,8 +998,8 @@ export class SuperSystem {
       const fade = t < 3.65 ? Math.min(1, (t - 0.72) / 0.12) : Math.max(0, 1 - (t - 3.65) / 0.3);
       const pulse = 1 + Math.sin(t * 40) * 0.08;
       for (const [m, rad, col] of [
-        [this.lanceOuter, 2.3, r.def.color],
-        [this.lanceInner, 0.75, r.def.color2],
+        [this.lanceOuter, 1.7, r.def.color],
+        [this.lanceInner, 0.6, r.def.color2],
       ] as const) {
         const u = (m.material as THREE.ShaderMaterial).uniforms;
         (u.uStart.value as THREE.Vector3).copy(origin);
@@ -1012,15 +1019,15 @@ export class SuperSystem {
           const d = Math.random() * len;
           fx.emit({ x: origin.x + r.beamDir.x * d, y: origin.y + r.beamDir.y * d, z: origin.z + r.beamDir.z * d, vx: (Math.random() - 0.5) * 6, vy: Math.random() * 4, vz: (Math.random() - 0.5) * 6, life: 0.35, size: 0.12, color: r.def.color, boost: 3, type: PType.spark, stretch: 0.05, gravity: 4 });
         }
-        fx.glow(end.x, end.y, end.z, r.def.color2, 2.2, 0.08, 2.4, 1.2, 0.7);
-        fx.glow(origin.x, origin.y, origin.z, 0xffffff, 0.9, 0.06, 2.4, 1, 0.8);
+        fx.glow(end.x, end.y, end.z, r.def.color2, 1.6, 0.08, 1.8, 1.2, 0.55);
+        fx.glow(origin.x, origin.y, origin.z, r.def.color2, 0.45, 0.06, 1.6, 1, 0.55);
         r.next -= dt;
         if (r.next <= 0) {
           r.next = 0.1;
           r.step++;
           // Schaden entlang der Linie
           for (const e of game.enemies.list) {
-            if (e.dead) continue;
+            if (e.gone) continue;
             const ex = e.pos.x - origin.x;
             const ez = e.pos.z - origin.z;
             const ey = e.pos.y + e.height * 0.5 - origin.y;
@@ -1110,7 +1117,7 @@ export class SuperSystem {
       }
       // Sog
       for (const e of game.enemies.list) {
-        if (e.dead) continue;
+        if (e.gone) continue;
         const dx = c.x - e.pos.x;
         const dz = c.z - e.pos.z;
         const d = Math.hypot(dx, dz);
@@ -1123,7 +1130,7 @@ export class SuperSystem {
       if (r.next <= 0) {
         r.next = 0.25;
         for (const e of game.enemies.list) {
-          if (e.dead || Math.hypot(e.pos.x - c.x, e.pos.z - c.z) > 6.5) continue;
+          if (e.gone || Math.hypot(e.pos.x - c.x, e.pos.z - c.z) > 6.5) continue;
           this.hit(game, e, r.dmg * 0.16, c.x, c.z, { knock: 0, color: r.def.color });
         }
         game.audio.voidPulse();

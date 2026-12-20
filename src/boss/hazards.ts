@@ -291,10 +291,11 @@ export class Hazards {
     const g = new THREE.Group();
     const z = this.takeZone(0xffffff);
     const w = this.takeWall(0xffffff, 0);
-    z.u.uAlpha.value = 0.01;
-    w.u.uAlpha.value = 0.01;
-    z.busy = w.busy = false;
-    g.add(z.mesh, w.mesh);
+    // Eigene Netze mit denselben Materialien: die Hilfsgruppe wird wieder
+    // weggeworfen, die Netze aus dem Vorrat müssen in der Szene bleiben.
+    g.add(new THREE.Mesh(z.mesh.geometry, z.mesh.material), new THREE.Mesh(w.mesh.geometry, w.mesh.material));
+    this.release(z);
+    this.release(w);
     return g;
   }
 

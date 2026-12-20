@@ -245,6 +245,8 @@ export class Enemy {
   shielded = false;
   /** weicht dem Spieler nicht aus (Sturmangriff) */
   noPush = false;
+  /** Übungsgegner im Tutorial: steht nur da und greift nie an */
+  dummy = false;
   /** Haltung beim Sonderangriff: 'light' bricht nur ein schwerer Treffer, 'all' gar keiner */
   poise: 'none' | 'light' | 'all' = 'none';
   elite: EliteState | null = null;
@@ -402,7 +404,7 @@ export class Enemy {
 
     // Eigenes Verhalten der neuen Gegner
     let steer: Steer | void = undefined;
-    if (this.beh?.think) {
+    if (this.beh?.think && !this.dummy) {
       CTX.px = px;
       CTX.pz = pz;
       CTX.dist = dist;
@@ -427,7 +429,9 @@ export class Enemy {
     // Bewegung
     let moveSpeed = this.speed * statusSpeed * buff;
     let wantMove = !steer;
-    if (this.type === 'shooter') {
+    if (this.dummy) {
+      wantMove = false;
+    } else if (this.type === 'shooter') {
       if (dist < 10) {
         wantMove = true;
         moveSpeed *= -0.75;
@@ -443,7 +447,7 @@ export class Enemy {
       wantMove = false;
     }
 
-    if (this.type === 'runner' && !reeling && this.lungeCdT <= 0 && dist > 3 && dist < 9) {
+    if (this.type === 'runner' && !this.dummy && !reeling && this.lungeCdT <= 0 && dist > 3 && dist < 9) {
       this.lungeCdT = 3.5 + Math.random() * 2;
       this.lungeT = 0.35;
     }
@@ -520,7 +524,7 @@ export class Enemy {
     this.pos.y = this.groundY + hover + this.airY;
 
     // Angriffe
-    if (!reeling && (!steer || steer.attack)) this.updateAttack(dt, player, game, dist);
+    if (!reeling && !this.dummy && (!steer || steer.attack)) this.updateAttack(dt, player, game, dist);
 
     this.group.position.copy(this.pos);
     this.blob.position.y = (0.07 - this.airY - hover) / Math.max(0.01, this.group.scale.y);

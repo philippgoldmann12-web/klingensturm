@@ -1,3 +1,4 @@
+import { sandbox } from './sandbox';
 import { conflicts, MODS, type ModId } from './forge';
 import { STARTER_WEAPONS, WEAPONS, weaponById, type WeaponDef } from './weapons';
 
@@ -170,6 +171,7 @@ export class Meta {
   flush(): void {
     window.clearTimeout(this.saveT);
     this.saveT = 0;
+    if (sandbox.on) return;
     try {
       window.localStorage.setItem(KEY, JSON.stringify(this.data));
     } catch {

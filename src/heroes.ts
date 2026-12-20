@@ -1,3 +1,4 @@
+import { sandbox } from './sandbox';
 import type { Cost, Meta } from './meta';
 import type { PlayerStats } from './player';
 
@@ -213,6 +214,7 @@ export class HeroStore {
   flush(): void {
     window.clearTimeout(this.saveT);
     this.saveT = 0;
+    if (sandbox.on) return;
     try {
       window.localStorage.setItem(KEY, JSON.stringify(this.data));
     } catch {
@@ -274,6 +276,7 @@ export class HeroStore {
 
   /** Fortschritt melden; liefert die dadurch neu freigeschalteten Helden. */
   record(patch: { wave?: number; level?: number; kill?: boolean; boss?: boolean }): HeroDef[] {
+    if (sandbox.on) return [];
     const p = this.data.progress;
     if (patch.wave) p.bestWave = Math.max(p.bestWave, patch.wave);
     if (patch.level) p.bestLevel = Math.max(p.bestLevel, patch.level);

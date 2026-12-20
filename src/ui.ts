@@ -53,6 +53,9 @@ export class UI {
   onChronicle: (() => void) | null = null;
   onHeroes: (() => void) | null = null;
   onWorlds: (() => void) | null = null;
+  onTutorial: (() => void) | null = null;
+  /** Aus dem Tutorial zurück zur Kapitelwahl */
+  onChapters: (() => void) | null = null;
   /** Vom Game-Over direkt in die Schmiede */
   onRestartForge: (() => void) | null = null;
   /** Runde aus der Pause heraus abbrechen */
@@ -276,6 +279,7 @@ export class UI {
             <button class="btn smith worlds-btn" id="btn-worlds" style="--w:${worldDef(currentWorld()).color}"><span class="row"><svg class="gi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><ellipse cx="12" cy="12" rx="3.8" ry="8.5"/><path d="M4 9.5h16M4 14.5h16"/></svg>Welten</span><small>${worldDef(currentWorld()).name} · R</small></button>
             <button class="btn smith" id="btn-forge"><span class="row">${icon('ui-anvil')}Schmiede</span><small id="forge-sub">Taste F</small></button>
             <button class="btn chronicle-btn" id="btn-chronicle"><span class="row">${relicIcon('chr-book')}Chronik</span><small id="chronicle-sub">Taste C</small></button>
+            <button class="btn smith tut-btn" id="btn-tutorial"><span class="row">${icon('ui-super')}Tutorial</span><small>Taste T</small></button>
           </div>
         </div>
         <div class="controls">
@@ -301,6 +305,7 @@ export class UI {
         <button class="btn" id="btn-resume">Weiterspielen</button>
         <div class="pause-actions">
           <button class="btn ghost opt" id="btn-shake"></button>
+          <button class="btn ghost opt hidden" id="btn-chapters">Kapitel wählen</button>
           <button class="btn ghost opt" id="btn-quit">Runde beenden</button>
         </div>
         <div class="pause-note">Klicke, um die Maus wieder zu sperren</div>
@@ -425,6 +430,12 @@ export class UI {
     $('btn-chronicle').addEventListener('click', () => this.onChronicle?.());
     $('btn-heroes').addEventListener('click', () => this.onHeroes?.());
     $('btn-worlds').addEventListener('click', () => this.onWorlds?.());
+    $('btn-tutorial').addEventListener('click', () => this.onTutorial?.());
+    $('btn-chapters').addEventListener('click', (e) => {
+      // nicht als "Weiterspielen" werten
+      e.stopPropagation();
+      this.onChapters?.();
+    });
     $('btn-dead-forge').addEventListener('click', () => {
       if (this.canClick()) this.onRestartForge?.();
     });
@@ -448,6 +459,7 @@ export class UI {
       else if (e.code === 'KeyC') this.onChronicle?.();
       else if (e.code === 'KeyH') this.onHeroes?.();
       else if (e.code === 'KeyR') this.onWorlds?.();
+      else if (e.code === 'KeyT') this.onTutorial?.();
     });
     // Klick irgendwo auf den Pause-Bildschirm setzt das Spiel fort
     this.pauseScreen.addEventListener('click', () => this.onResume?.());
@@ -709,6 +721,12 @@ export class UI {
         this.showNextIntro();
       }, 450);
     }, 5200);
+  }
+
+  /** Pausenmenü im Tutorial: zur Kapitelwahl oder ganz raus */
+  setTutorialPause(): void {
+    this.root.querySelector('#btn-chapters')!.classList.remove('hidden');
+    this.root.querySelector('#btn-quit')!.textContent = 'Tutorial beenden';
   }
 
   hideStart(): void {

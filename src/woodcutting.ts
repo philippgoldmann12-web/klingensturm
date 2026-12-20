@@ -426,6 +426,8 @@ const VIEW: Record<'wide' | 'chop0' | 'chop1' | 'fall' | 'logs', Cam> = {
 };
 
 export class Woodcutting extends Minigame {
+  override readonly risky = true;
+  override readonly worldSpeed = 0.25;
   private type: WoodId = 'eisen';
   private phase: Phase = 'done';
   private phaseT = 0;
@@ -497,7 +499,8 @@ export class Woodcutting extends Minigame {
   private readonly dummy = new THREE.Object3D();
 
   constructor(game: Game) {
-    super(game, { cls: 'mine-wood', kicker: 'Sonderholz', hint: 'Zuschlagen, wenn der Ring die Marke trifft · <b>Linksklick</b> oder <b>Leertaste</b>' });
+    super(game, { cls: 'mine-wood', kicker: 'Sonderholz', hint: 'Zuschlagen, wenn der Ring die Marke trifft · <b>Linksklick</b> oder <b>Leertaste</b><br><b>Die Horde läuft mit Vierteltempo weiter</b> – Esc bricht ab' });
+    this.addDanger();
     this.stage.add(this.island);
     this.scene.add(this.axe);
 

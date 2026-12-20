@@ -103,6 +103,11 @@ export class HeroSystem {
     p.swapWeapons({ [before.melee]: this.def.weapons.melee, [before.ranged]: this.def.weapons.ranged });
   }
 
+  /** Ließe sich die Fähigkeit gerade auslösen? */
+  get abilityReady(): boolean {
+    return !!this.kit?.hud().ready;
+  }
+
   // ------------------------------------------------------------ Haken
   onDash(perfect: boolean): void {
     this.kit?.onDash(perfect);

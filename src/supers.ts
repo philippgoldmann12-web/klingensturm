@@ -389,6 +389,14 @@ export class SuperSystem {
     return this.run?.def.id === 'sunlance' && this.run.t > 0.25 && this.run.t < this.run.dur - 0.2;
   }
 
+  /** Ohne Superattacke von vorn (Tutorial); nur wenn gerade keine läuft. */
+  reset(): void {
+    this.owned = null;
+    this.rank = 0;
+    this.charge = 0;
+    this.announced = false;
+  }
+
   /** Wahl bzw. Aufwertung einer Superattacke. */
   choose(id: SuperKind): void {
     if (this.owned === id) this.rank = Math.min(3, this.rank + 1);

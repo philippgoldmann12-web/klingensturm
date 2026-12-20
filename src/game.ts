@@ -35,6 +35,11 @@ import { UI } from './ui';
 import { rollUpgrades, type Upgrade } from './upgrades';
 import { rollWeapons, WEAPONS, weaponById, type OnHit, type WeaponDef } from './weapons';
 import { setHeightSource, World } from './world';
+import { sandbox } from './sandbox';
+import { setDifficulty } from './difficulty';
+import { TutorialMenu } from './tutorial/menu';
+import { loadTutorial } from './tutorial/progress';
+import { Tutorial } from './tutorial/tutorial';
 import { createRealm, RealmRuntime } from './worlds/runtime';
 import { WorldScreen } from './worlds/screen';
 
@@ -74,8 +79,6 @@ const BOSS_NAMES = [
 
 /** Spieltempo im Kampf (Bewegung, Angriffe, Abklingzeiten) */
 const GAME_TEMPO = 1.12;
-/** Tempo der Welt, während man Erz abbaut */
-const MINING_WORLD_SPEED = 0.5;
 const SENSITIVITY = 0.0022;
 /** Blickrichtung der Menükamera (vom Ritter aus gesehen). */
 const MENU_AZIMUTH = -1.38;
@@ -85,6 +88,8 @@ const PITCH_MAX = 1.05;
 const AIM_RANGE = 170;
 /** Von hier aus nach dem Neuladen direkt in die Schmiede */
 const FORGE_FLAG = 'klingensturm.openForge';
+/** …oder in die Kapitelwahl bzw. den Menü-Rundgang des Tutorials */
+const TUTORIAL_FLAG = 'klingensturm.openTutorial';
 
 export class Game {
   readonly renderer: THREE.WebGLRenderer;
@@ -122,6 +127,10 @@ export class Game {
   private runLoot: Partial<Record<MatId, number>> = {};
   private readonly footing: PlayerFooting;
   private consolePrev: GameState | null = null;
+  /** läuft gerade das Tutorial? Dann gibt es keine Wellen, und nichts wird gespeichert */
+  tutorial: Tutorial | null = null;
+  private tutorialStart: number | null = null;
+  private readonly tutorialMenu: TutorialMenu;
 
   state: GameState = 'menu';
   cameraYaw = 0;
@@ -283,6 +292,22 @@ export class Game {
     this.worldScreen = new WorldScreen(this.audio, () => this.ui.showStart());
 
     // ---- UI-Callbacks
+    this.tutorialMenu = new TutorialMenu({
+      start: (chapter) => this.startTutorial(chapter),
+      hideStart: () => this.ui.hideStart(),
+      showStart: () => this.ui.showStart(),
+      click: () => {
+        this.audio.start();
+        this.audio.uiClick();
+      },
+    });
+    this.ui.onTutorial = () => {
+      if (!this.menuFree) return;
+      this.audio.start();
+      this.audio.uiClick();
+      this.tutorialMenu.open();
+    };
+    this.ui.onChapters = () => this.leaveTutorial('chapters');
     this.ui.onForge = () => this.openSmithy();
     this.ui.onHeroes = () => this.openHall();
     this.ui.onChronicle = () => {
@@ -338,6 +363,11 @@ export class Game {
         window.sessionStorage.removeItem(FORGE_FLAG);
         this.openSmithy();
       }
+      const tutorial = window.sessionStorage.getItem(TUTORIAL_FLAG);
+      window.sessionStorage.removeItem(TUTORIAL_FLAG);
+      if (tutorial === 'chapters') this.tutorialMenu.open();
+      else if (tutorial === 'tour') this.tutorialMenu.tour();
+      else if (!loadTutorial().seen && this.state === 'menu' && !this.smithy.isOpen) this.tutorialMenu.welcome();
     } catch {
       /* ohne Sitzungsspeicher bleibt das Hauptmenü */
     }
@@ -419,7 +449,7 @@ export class Game {
 
   /** Hauptmenü ohne offenen Unterbildschirm – nur dann darf sich ein neuer öffnen. */
   private get menuFree(): boolean {
-    return this.state === 'menu' && !this.lockPurpose && !this.smithy.isOpen && !this.discovery.isOpen && !this.hall.isOpen && !this.worldScreen.isOpen;
+    return this.state === 'menu' && !this.lockPurpose && !this.smithy.isOpen && !this.discovery.isOpen && !this.hall.isOpen && !this.worldScreen.isOpen && !this.tutorialMenu.isOpen;
   }
 
   private openWorlds(): void {
@@ -446,8 +476,8 @@ export class Game {
   }
 
   /** Für die Cheat-Konsole */
-  spawnNode(wood: boolean): boolean {
-    return this.harvest.spawnOne(wood);
+  spawnNode(wood: boolean, angle?: number): boolean {
+    return this.harvest.spawnOne(wood, angle);
   }
 
   /** Material gutschreiben – sofort dauerhaft, auch wenn man danach fällt. */
@@ -501,7 +531,7 @@ export class Game {
   private startMining(): void {
     // eine laufende Superattacke erst zu Ende spielen
     if (this.state !== 'playing' || this.lockPurpose || this.supers.active) return;
-    if (!this.harvest.open((aborted) => this.endMining(aborted))) return;
+    if (!this.harvest.open((aborted, finished, wood) => this.endMining(aborted, finished, wood))) return;
     this.state = 'mining';
     this.player.cancelActions();
     this.ui.setCharge('none', 0);
@@ -510,8 +540,9 @@ export class Game {
     this.audio.uiClick();
   }
 
-  private endMining(viaEscape: boolean): void {
+  private endMining(viaEscape: boolean, finished: boolean, wood: boolean): void {
     if (this.state !== 'mining') return;
+    this.tutorial?.onHarvest(wood, finished);
     this.ui.showHud(true);
     // die Taste, die das Minispiel geschlossen hat, darf nicht ins Spiel durchschlagen
     this.input.endFrame();
@@ -590,6 +621,107 @@ export class Game {
     }
   }
 
+  // ------------------------------------------------------------ Tutorial
+  private startTutorial(chapter: number): void {
+    if (!this.menuFree) return;
+    this.audio.start();
+    this.tutorialStart = chapter;
+    this.requestLock('start');
+  }
+
+  /** Übungsrunde: Stahlritter mit Schwert und Bogen, Stufe Normal, ohne Spuren im Spielstand. */
+  private beginTutorial(chapter: number): void {
+    // Ausstehendes erst sichern, danach wird nichts mehr geschrieben
+    this.meta.flush();
+    this.chronicle.flush();
+    this.hero.store.flush();
+    sandbox.on = true;
+    setDifficulty('normal');
+    this.ui.hideStart();
+    this.ui.setDifficultyHud();
+    this.ui.setTutorialPause();
+    this.ui.showHud(true);
+    this.state = 'playing';
+    this.tutorial = new Tutorial(this, (to) => this.leaveTutorial(to));
+    this.tutorial.start(chapter);
+  }
+
+  /** Zurück ins Hauptmenü: Neuladen verwirft alles, was in der Übung passiert ist. */
+  private leaveTutorial(to: 'chapters' | 'tour'): void {
+    try {
+      window.sessionStorage.setItem(TUTORIAL_FLAG, to);
+    } catch {
+      /* dann eben ins Hauptmenü */
+    }
+    window.location.reload();
+  }
+
+  /** Arena und Ritter auf Anfang (vor jedem Kapitel). */
+  resetArena(): void {
+    this.enemies.clear();
+    this.projectiles.clear();
+    this.pickups.clear();
+    this.forgeMelee.clear();
+    this.forgeRanged.clear();
+    this.bosses.reset();
+    this.supers.reset();
+    this.harvest.clear();
+    this.landmarks.clear();
+    this.relics.clear(this);
+    this.effects.clear();
+    this.timeCtl.reset();
+    this.ui.hideBoss();
+    this.ui.hideLevelUp();
+    this.ui.hideWeaponPick();
+    this.ui.hideSuperPick();
+    this.boss = null;
+    this.spawnQueue = [];
+    this.waveState = 'idle';
+    this.wave = 1;
+    this.kills = 0;
+    this.combo = 0;
+    this.comboT = 0;
+    this.modalT = 0;
+    this.pendingWeaponPick = false;
+    this.pendingSuperPick = false;
+    this.soulSites = [];
+    this.seenTypes.clear();
+    this.runLoot = {};
+    this.ui.setLoot(this.runLoot);
+    this.ui.setCombo(0, 0);
+
+    const p = this.player;
+    p.cancelActions();
+    this.hero.switchTo('ritter');
+    this.hero.beginRun();
+    p.forge.load([]);
+    p.resetLoadout('sword', 'bow');
+    p.upgrades = {};
+    p.level = 1;
+    p.xp = 0;
+    p.xpNext = 22;
+    p.pendingLevels = 0;
+    p.invuln = 1;
+    p.dashCdT = 0;
+    p.teleport(new THREE.Vector3(0, this.world.heightAt(0, 0), 0), Math.PI);
+    this.cameraYaw = 0;
+    this.cameraPitch = 0.3;
+    this.cameraDist = 8.6;
+    this.camTarget.set(0, p.pos.y + 2, 0);
+  }
+
+  offerWeapons(): void {
+    if (this.state === 'playing') this.pendingWeaponPick = true;
+  }
+
+  offerSuper(): void {
+    if (this.state !== 'playing' || this.supers.active) return;
+    this.player.cancelActions();
+    this.ui.setCharge('none', 0);
+    this.input.unlock();
+    this.openSuperPick();
+  }
+
   private startGame(): void {
     if (!this.menuFree) return;
     this.audio.start();
@@ -598,6 +730,12 @@ export class Game {
   }
 
   private beginPlay(): void {
+    const chapter = this.tutorialStart;
+    if (chapter !== null) {
+      this.tutorialStart = null;
+      this.beginTutorial(chapter);
+      return;
+    }
     this.applyLoadout();
     this.hero.beginRun();
     this.runLoot = {};
@@ -678,6 +816,7 @@ export class Game {
     if (this.state !== 'levelup' || this.lockPurpose) return;
     this.player.upgrades[u.id] = (this.player.upgrades[u.id] ?? 0) + 1;
     u.apply(this.player);
+    this.tutorial?.onUpgrade();
     this.audio.uiClick();
     this.effects.ring(this.player.pos, 0xffe2a0, 0.5, 4.5, 0.6, 0.85, true);
     this.effects.burst(new THREE.Vector3(this.player.pos.x, this.player.pos.y + 1.2, this.player.pos.z), 0xffe2a0, 26, 7, {
@@ -718,6 +857,7 @@ export class Game {
   private pickSuper(def: SuperDef): void {
     if (this.state !== 'superpick' || this.lockPurpose) return;
     this.supers.choose(def.id);
+    this.tutorial?.onSuperPick();
     this.audio.uiClick();
     const p = this.player.pos;
     this.effects.beam(p, def.color, 1, 12, 1.1);
@@ -875,7 +1015,7 @@ export class Game {
 
   onPlayerDeath(): void {
     if (this.state === 'dead') return;
-    // beim Erzabbau gefallen: die HUD war ausgeblendet
+    // beim Sammeln gefallen: die HUD war ausgeblendet
     if (this.state === 'mining') this.ui.showHud(true);
     this.state = 'dead';
     this.hero.end();
@@ -1188,6 +1328,7 @@ export class Game {
       }
     }
     e.takeDamage(amount, dirX, dirZ, knockback, this, !quiet, { heavy: opts.heavy, launch: opts.launch, crit });
+    if (!quiet && !relic) this.tutorial?.onHit({ enemy: e, source, heavy: source === 'sword' && this.player.heavyActive });
     if (!relic) this.hero.onHit(e, crit, source);
     if (!quiet && !opts.bonded) this.forgeRanged.damaged(e, amount);
     if (!quiet && !opts.bonded) this.realm.struck(e);
@@ -1295,6 +1436,7 @@ export class Game {
   }
 
   onPerfectDodge(): void {
+    this.tutorial?.onPerfectDodge();
     this.timeCtl.slowMo(1.1, 0.28, 0.85);
     this.audio.perfectDodge();
     this.ui.banner('PERFEKT AUSGEWICHEN', 'Nächster Schlag ist kritisch');
@@ -1516,7 +1658,7 @@ export class Game {
     this.tick(dt);
   };
 
-  /** Kampf läuft – auch während man nebenbei Erz schlägt */
+  /** Kampf läuft – auch während man nebenbei Erz schlägt oder einen Baum fällt */
   get live(): boolean {
     return this.state === 'playing' || (this.state === 'mining' && this.harvest.worldRuns);
   }
@@ -1529,13 +1671,13 @@ export class Game {
     this.supers.update(real, this);
     this.enemies.update(t.world, this, real);
     this.bosses.update(t.world, real);
-    this.realm.update(t.world);
+    if (!this.tutorial) this.realm.update(t.world);
     this.projectiles.update(t.world, this);
     this.forgeRanged.update(t.world, this);
     this.pickups.update(t.world, this);
     this.effects.update(t.fx);
     this.applyCameraFx(real);
-    this.updateWaves(t.world);
+    if (!this.tutorial) this.updateWaves(t.world);
 
     if (this.comboT > 0) {
       this.comboT -= t.world;
@@ -1548,10 +1690,10 @@ export class Game {
     this.elapsed += dt;
     this.frameHits = 0;
     const running = this.state === 'playing' || this.state === 'dead';
-    // Erzabbau: die Horde schläft nicht, läuft aber nur mit halbem Tempo
+    // Sammeln: die Horde schläft nicht, läuft aber langsamer (Erz halbes, Holz Viertel-Tempo)
     const digging = this.state === 'mining' && this.harvest.worldRuns;
     const pace = dt * GAME_TEMPO;
-    const slow = digging ? pace * MINING_WORLD_SPEED : dt;
+    const slow = digging ? pace * this.harvest.worldSpeed : dt;
     const t = running ? this.timeCtl.step(pace) : { player: slow, world: slow, fx: slow };
 
     // die Weltenwahl zeigt ihre eigene Szene
@@ -1719,6 +1861,7 @@ export class Game {
       }
     }
 
+    this.tutorial?.update(dt);
     this.realm.frame(dt);
     const pp = this.player.pos;
     this.footing.update(pp.x, this.world.heightAt(pp.x, pp.z), pp.z, this.cameraYaw, this.state !== 'menu' && !this.player.dead);

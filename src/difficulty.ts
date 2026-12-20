@@ -3,6 +3,7 @@
  * Projektile, Boss-Angriffe – alles läuft über Enemy.damage), dafür gibt es
  * mehr Material für die Schmiede. Die Wahl wird gespeichert.
  */
+import { sandbox } from './sandbox';
 
 export type DifficultyId = 'baby' | 'breadstick' | 'normal' | 'wolfram' | 'atomic';
 
@@ -121,6 +122,7 @@ export function difficultyById(id: string): Difficulty | undefined {
 
 export function setDifficulty(id: DifficultyId): Difficulty {
   current = DIFFICULTIES.find((d) => d.id === id) ?? current;
+  if (sandbox.on) return current;
   try {
     window.localStorage.setItem(KEY, current.id);
   } catch {

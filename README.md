@@ -17,6 +17,27 @@ Dann die angezeigte URL (standardmäßig `http://localhost:5173`) im Browser öf
 
 Produktions-Build: `npm run build`, Vorschau davon: `npm run preview`.
 
+## Tutorial
+
+Beim ersten Besuch fragt das Spiel, ob du das Tutorial spielen willst. Später startest du es jederzeit im Hauptmenü (Knopf *Tutorial* oder `T`), und zwar komplett oder nur ein einzelnes Kapitel.
+
+Du spielst jede Mechanik selbst nach; eine Übung ist erst geschafft, wenn du es getan hast. Sterben kannst du dabei nicht, und am Spielstand (Material, Schmiede, Helden, Chronik, Schwierigkeit) ändert sich nichts.
+
+| Kapitel | Inhalt |
+| --- | --- |
+| 1 Erste Schritte | Umsehen, Kameraabstand, Laufen, Ausweichen |
+| 2 Die Klinge · 3 Der Bogen | Kombo, Trefferserie, Spezialangriff, Zielen und volle Spannung |
+| 4 Überleben | Warnflächen, perfektes Ausweichen, Gegner-Tricks |
+| 5 Stärker werden | Erfahrung, Verbesserungen, Heilung |
+| 6 Waffen · 7 Mutationen | Neue Waffe wählen und wechseln, zwei Mutationen ausprobieren |
+| 8 Superattacke · 9 Helden | Wählen, aufladen, entfesseln; die Heldenfähigkeit |
+| 10 Sammeln | Erz abbauen, Baum fällen, alle Materialien |
+| 11 Orte & Relikte | Relikttruhe, Resonanz, alle Orte |
+| 12 Die Gefahren | Spezialisten, Elite-Gegner, Boss |
+| 13 So läuft eine Runde | Wellen, Schwierigkeit, Welten, Tasten |
+
+Danach führt ein **Menü-Rundgang** durch Schwierigkeitswahl, Helden, Welten, Schmiede und Chronik. Im Tutorial: `Enter` weiter, `N` Übung überspringen, `Esc` Pause (dort *Kapitel wählen* oder *Tutorial beenden*).
+
 ## Steuerung
 
 | Eingabe | Aktion |
@@ -32,7 +53,7 @@ Produktions-Build: `npm run build`, Vorschau davon: `npm run preview`.
 | `1` `2` `3` / Klick | Upgrade-Karte bei Stufenaufstieg wählen |
 | `E` | Kristallader abbauen / Sonderbaum fällen / Ort auf der Karte nutzen |
 | `R` | Fähigkeit des gewählten Helden |
-| `H` `R` `F` `C` (Startmenü) | Helden · Welten · Schmiede · Chronik |
+| `H` `R` `F` `C` `T` (Startmenü) | Helden · Welten · Schmiede · Chronik · Tutorial |
 | `Esc` / `P` | Pause (Klick auf den Pause-Bildschirm setzt fort, dort auch die Stärke des Kamerawackelns) |
 | `M` | Ton stumm schalten |
 
@@ -166,7 +187,7 @@ Adern und Bäume bringen pro Welle zusätzlich 10 % mehr, Gegner 5 % mehr.
 Mit **jeder Welle** verschwindet, was noch auf der Karte steht, und neue Vorkommen tauchen rund um dich auf: zu Beginn vier bis sieben, später bis zu zwölf, je zur Hälfte Kristalladern und Sonderbäume. Lichtsäulen und Pfeile am Bildrand zeigen dir den Weg. Mit `E` startet das passende Minispiel. Ist es geschafft, geht es sofort weiter, und eine kleine Meldung am Rand nennt die Beute.
 
 - **Kristallader:** Du schlägst die Erzbrocken mit der Spitzhacke ab. Treffer auf den leuchtenden Ring zählen dreifach. Dabei **läuft die Horde mit halbem Tempo weiter** und kann dich treffen (`Esc` bricht ab), dafür bringt die Ader **doppelt so viel**.
-- **Sonderbaum:** Du fällst ihn im Takt: Klick oder Leertaste, wenn der schrumpfende Ring den Zielring trifft. Erst die eine Seite, dann die andere – dann kippt der Stamm. Beim Holzfällen wartet das Spiel.
+- **Sonderbaum:** Du fällst ihn im Takt: Klick oder Leertaste, wenn der schrumpfende Ring den Zielring trifft. Erst die eine Seite, dann die andere – dann kippt der Stamm. Währenddessen **läuft die Horde mit Vierteltempo weiter** (`Esc` bricht ab).
 
 ### Mutationen
 
@@ -275,6 +296,8 @@ In der Cheat-Konsole: `spawn alle` oder z. B. `spawn wurm 3`.
 ## Technik
 
 - `src/game.ts` – Renderer, Kamera, Zustandsautomat, Wellen, Boss-Logik, Pointer-Lock-Handhabung
+- `src/tutorial/` – Tutorial: Lehrplan (`lessons.ts`), Ablauf in der Arena, Kapitelwahl und Menü-Rundgang
+- `src/sandbox.ts` – sperrt im Tutorial alles Speichern
 - `src/player.ts` – Spieler, Steuerung, Waffeninventar, Kombos & Spezialangriffe, Posen-Animation
 - `src/weapons.ts` – Waffenkatalog (Werte, Spezialangriffe, Modelle)
 - `src/supers.ts` – Superattacken: Auswahl, Aufladen, Inszenierung (Meteore, Blitze, Zeitstopp, Eis, Lichtstrahl, schwarzes Loch)

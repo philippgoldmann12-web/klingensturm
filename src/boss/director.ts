@@ -77,6 +77,16 @@ export class BossDirector {
     return g;
   }
 
+  /** Alles Laufende abräumen (Kapitelwechsel im Tutorial) */
+  reset(): void {
+    for (const t of [...this.live]) this.retire(t);
+    this.hazards.clear();
+    this.elites.clear();
+    this.pending = null;
+    this.blockedT = 0;
+    this.hideCard();
+  }
+
   // ------------------------------------------------------------- Wellenplan
   bossForWave(n: number): BossId {
     return this.rotation[Math.max(0, Math.floor(n / 5) - 1) % this.rotation.length];

@@ -22,13 +22,14 @@ import {
   type V3,
 } from './models';
 import type { Enemy } from './enemies';
+import { ForgeState, modById, type ModId } from './forge';
 import { makeGlowTexture } from './textures';
 import type { SuperPoseKind } from './supers';
 import { WeaponTrail } from './trail';
 import { STARTER_WEAPONS, weaponById, type HeavyKind, type MeleeStyle, type ProjKind, type WeaponDef, type WeaponModel } from './weapons';
 
 /** Zweihändig geführte Waffen (linke Hand greift mit). */
-const TWO_HANDED = new Set(['hammer', 'scythe', 'spear']);
+const TWO_HANDED = new Set(['hammer', 'scythe', 'spear', 'dragonfang']);
 
 /** Anteil der vollen Spannung, den ein aufgeladener Fernkampfschuss mindestens braucht. */
 export const MIN_RANGED_CHARGE = 0.5;
@@ -223,7 +224,7 @@ export class Player {
   invuln = 0;
   dashT = 0;
   dashCdT = 0;
-  private dashDir = new THREE.Vector3();
+  readonly dashDir = new THREE.Vector3();
 
   // ---- Waffen
   /** Besessene Waffen (Slots 1–0) */
@@ -246,6 +247,12 @@ export class Player {
   private trail!: WeaponTrail;
   private trail2!: WeaponTrail;
   private equipPop = 0;
+  /** Größe der Nahkampfwaffe (Titanenklinge) */
+  private giant = 1;
+  /** Anlaufen der Drehlauf-Waffen (0..1) */
+  private spin = 0;
+  /** Waffenstufen aus der Schmiede: Schadensfaktor je Waffe */
+  levelMult: (weaponId: string) => number = () => 1;
   private tmpA = new THREE.Vector3();
   private tmpB = new THREE.Vector3();
 
@@ -254,6 +261,8 @@ export class Player {
   private holdT = 0;
   private buffer = 0;
   private swordCharging = false;
+  /** Ladung des laufenden Sägewurfs */
+  private sawCharge = 0;
   swordCharge = 0;
   private swordCd = 0;
   private atk: Attack | null = null;
@@ -283,6 +292,7 @@ export class Player {
   // Effekte
   private walkPhase = 0;
   private time = 0;
+  private showcasing = false;
   private chargeFxT = 0;
   private hurtFlash = 0;
 
@@ -683,9 +693,11 @@ export class Player {
       else this.dashDir.copy(this.facing);
       // im letzten Moment ausgewichen?
       const perfect = game.checkPerfectDodge();
-      this.dashT = 0.2;
-      this.dashCdT = perfect ? stats.dashCooldown * 0.35 : stats.dashCooldown;
-      this.invuln = Math.max(this.invuln, perfect ? 0.6 : 0.36);
+      const blade = this.has('sprint');
+      this.dashT = blade ? 0.24 : 0.2;
+      this.dashCdT = (blade ? 0.55 : stats.dashCooldown) * (perfect ? 0.35 : 1);
+      this.invuln = Math.max(this.invuln, perfect ? 0.6 : blade ? 0.24 : 0.36);
+      if (blade) game.forgeMelee.sprintStart(game);
       this.ghostT = 0;
       game.audio.dash();
       game.effects.ring(this.pos, 0x9fe8ff, 0.4, 2.3, 0.35, 0.55, true);
@@ -762,11 +774,45 @@ export class Player {
   }
 
   private get meleeMult(): number {
-    return this.stats.swordDamage / BASE_STATS.swordDamage;
+    return (this.stats.swordDamage / BASE_STATS.swordDamage) * this.levelMult(this.meleeDef.id) * (this.has('gigant') ? 1.9 : 1);
+  }
+
+  /** Nahkampftempo inklusive Mutationen */
+  private get swingSpeed(): number {
+    return this.stats.attackSpeed * (this.has('gigant') ? 0.6 : 1);
+  }
+
+  /** Mutationen aller Waffen (Die Schmiede) */
+  readonly forge = new ForgeState();
+
+  /** Trägt die gerade geführte Waffe der passenden Art diese Mutation? */
+  has(id: ModId): boolean {
+    return this.forge.has(modById(id).cat === 'melee' ? this.inventory[this.meleeIdx] : this.inventory[this.rangedIdx], id);
+  }
+
+  /** Grundschaden eines normalen Hiebs */
+  get meleeDamage(): number {
+    return this.meleeDef.melee!.dmg * this.meleeMult;
+  }
+
+  get meleeReach(): number {
+    return this.meleeDef.melee!.range + this.rangeBonus;
+  }
+
+  get chargeLevel(): number {
+    return this.swordCharge;
+  }
+
+  get bowReady(): boolean {
+    return this.bowCharge >= MIN_RANGED_CHARGE;
+  }
+
+  refundDash(): void {
+    this.dashCdT = 0;
   }
 
   private get rangeBonus(): number {
-    return this.stats.swordRange - BASE_STATS.swordRange;
+    return this.stats.swordRange - BASE_STATS.swordRange + (this.has('gigant') ? this.meleeDef.melee!.range * 0.7 : 0);
   }
 
   private get rangedMult(): number {
@@ -909,6 +955,16 @@ export class Player {
     game.ui.weaponToast(def, i);
   }
 
+  /** Startwaffen der Runde (aus der Schmiede). */
+  resetLoadout(melee: string, ranged: string): void {
+    this.cancelActions();
+    this.inventory = [melee, ranged];
+    this.meleeIdx = 0;
+    this.rangedIdx = 1;
+    this.equipMeleeModel();
+    this.equipRangedModel();
+  }
+
   /** Nimmt eine neue Waffe auf (optional anstelle von Platz `replace`) und rüstet sie aus. */
   addWeapon(id: string, game: Game, replace = -1): void {
     let idx: number;
@@ -984,7 +1040,8 @@ export class Player {
       }
     }
 
-    if (this.buffer > 0 && !this.swordCharging && !this.bowDrawing && this.swordCd <= 0 && this.canCancel()) {
+    const bladeOut = this.has('wurf') && game.forgeMelee.bladeAway;
+    if (this.buffer > 0 && !this.swordCharging && !this.bowDrawing && this.swordCd <= 0 && this.canCancel() && !bladeOut) {
       this.buffer = 0;
       this.startQuick(input, game);
     }
@@ -1000,7 +1057,7 @@ export class Player {
 
   private updateCharge(dt: number, baseCharge: number, game: Game): void {
     const before = this.swordCharge;
-    const chargeTime = baseCharge / Math.sqrt(this.stats.attackSpeed);
+    const chargeTime = (baseCharge * (this.has('siegel') ? 0.65 : 1)) / Math.sqrt(this.stats.attackSpeed);
     this.swordCharge = Math.min(1, this.swordCharge + dt / chargeTime);
     const col = this.meleeDef.color;
     this.chargeFxT -= dt;
@@ -1036,7 +1093,7 @@ export class Player {
     let best: Enemy | null = null;
     let bestScore = Infinity;
     for (const e of game.enemies.list) {
-      if (e.dead) continue;
+      if (e.gone) continue;
       const dx = e.pos.x - this.pos.x;
       const dz = e.pos.z - this.pos.z;
       const d = Math.hypot(dx, dz) || 0.0001;
@@ -1068,9 +1125,16 @@ export class Player {
   }
 
   private startQuick(input: Input, game: Game): void {
+    // Klingentanz: nichts zu schwingen, die Klingen drehen nur kurz auf
+    if (this.has('orbit')) {
+      this.swordCd = 0.4;
+      game.forgeMelee.orbitPulse(game);
+      return;
+    }
+    const thrown = this.has('wurf');
     const def = this.meleeDef;
     const m = def.melee!;
-    const spd = Math.sqrt(this.stats.attackSpeed);
+    const spd = this.has('gigant') ? this.swingSpeed : Math.sqrt(this.swingSpeed);
     const steps = m.style === 'dual' ? 4 : 3;
     this.comboStep = this.comboT > 0 ? (this.comboStep + 1) % steps : 0;
     const step = this.comboStep;
@@ -1094,12 +1158,15 @@ export class Player {
     const range = m.range + this.rangeBonus;
     const maxLunge = { slash: 3.2, thrust: 3, smash: 2.6, sweep: 2.4, dual: 3.4 }[m.style] + (finisher ? 0.8 : 0);
     this.aimAttack(a, input, game, range, maxLunge);
+    // wer wirft, springt nicht an den Gegner heran
+    if (thrown) a.lunge = 0;
+    if (this.has('konter')) game.projectiles.deflect(game, this.pos, range + 1.2, this.attackYaw);
     if (a.lunge > 1.3) {
       game.effects.afterimage(this.rig, def.color, 0.22);
       game.effects.dust(this.pos, 3, 0.4, 0x9a8670, 0.8);
     }
     this.atk = a;
-    this.swordCd = (m.cd / this.stats.attackSpeed) * (finisher ? 1.35 : 1);
+    this.swordCd = (m.cd / this.swingSpeed) * (finisher ? 1.35 : 1);
     this.comboT = Math.max(dur, this.swordCd) + 0.5;
     game.audio.swing(step, finisher, m.style);
   }
@@ -1107,6 +1174,27 @@ export class Player {
   private startHeavy(game: Game, charge: number): void {
     const def = this.meleeDef;
     const m = def.melee!;
+    if (this.has('siegel')) game.forgeMelee.detonate(game);
+    if (this.has('brand')) game.forgeMelee.ignite(game);
+    if (this.has('phantom')) game.forgeMelee.summonPhantom(game, this.pos);
+    if (this.has('orbit')) {
+      this.swordCd = 0.5;
+      game.forgeMelee.orbitSling(game, charge);
+      return;
+    }
+    if (this.has('wurf')) {
+      if (game.forgeMelee.bladeAway) return;
+      // Wurfbewegung, die Waffe fliegt im Moment des Durchschwungs
+      const toss = newAttack(false, m.style, 'quick', 0.34, 1, 0, 1, [0.3]);
+      const yaw = game.cameraYaw;
+      toss.dashDir.set(-Math.sin(yaw), 0, -Math.cos(yaw));
+      toss.cancelAt = 0.6;
+      this.attackYaw = Math.atan2(toss.dashDir.x, toss.dashDir.z);
+      this.atk = toss;
+      this.swordCd = 0.4;
+      this.sawCharge = charge;
+      return;
+    }
     const scale = 0.85 + 0.35 * charge;
     const spec: Record<HeavyKind, [number, number[]]> = {
       whirl: [0.62, [0.26]],
@@ -1120,9 +1208,12 @@ export class Player {
       firewave: [0.62, [0.4]],
       frostnova: [0.62, [0.4]],
       storm: [0.78, [0.42]],
+      uppercut: [0.9, [0.3, 0.58]],
+      rift: [0.7, [0.42]],
+      breath: [1.4, []],
     };
     const [dur, hits] = spec[m.heavy];
-    const a = newAttack(true, m.style, m.heavy, dur, 1, 0, scale, hits);
+    const a = newAttack(true, m.style, m.heavy, this.has('gigant') ? dur * 1.3 : dur, 1, 0, scale, hits);
     a.cancelAt = 1;
     const range = m.range + this.rangeBonus;
     const cy = game.cameraYaw;
@@ -1132,9 +1223,10 @@ export class Player {
       this.aimAttack(a, game.input, game, range, 4);
     }
     this.atk = a;
-    this.swordCd = 0.4 / this.stats.attackSpeed;
+    this.swordCd = 0.4 / this.swingSpeed;
     this.buffer = 0;
     this.spinAngle = 0;
+    if (this.has('konter')) game.projectiles.deflect(game, this.pos, range + 2.5, this.attackYaw);
     game.audio.heavySwing();
     game.effects.glint(this.pos.x, this.pos.y + 1.5, this.pos.z, def.color, 1.5, 0.18);
     game.punch(-2);
@@ -1205,7 +1297,7 @@ export class Player {
         this.pos.z += a.dashDir.z * d;
       }
       const start = strikeStart(a);
-      if (prevP < start && p >= start) this.swingFx(game, a);
+      if (prevP < start && p >= start && !this.has('wurf')) this.swingFx(game, a);
     }
 
     // Dauer-Effekte der Spezialangriffe
@@ -1234,6 +1326,7 @@ export class Player {
         game.audio.swing(0, false, 'sweep');
       }
     }
+    if (a.kind === 'breath' && p > 0.12 && p < 0.9) this.breathe(dt, game, a, (p - 0.12) / 0.78);
     if (a.kind === 'iai' && prevP < 0.28 && p >= 0.28) {
       a.from.copy(this.pos);
       const dist = 7;
@@ -1263,7 +1356,23 @@ export class Player {
   }
 
   private quickHit(game: Game, a: Attack): void {
+    if (this.has('wurf')) {
+      game.forgeMelee.throwBlade(game, this.sawCharge > 0, this.sawCharge);
+      this.sawCharge = 0;
+      return;
+    }
+    if (this.has('blutmond')) game.forgeMelee.crescent(game, this.attackYaw, false);
+    if (this.has('beben')) game.forgeMelee.fissure(game, this.attackYaw, a.finisher ? 1.5 : 1);
+    if (this.has('konter')) game.projectiles.deflect(game, this.pos, this.meleeReach + 1.4, this.attackYaw);
     const def = this.meleeDef;
+    // Titanenklinge: jeder Hieb lässt den Boden beben
+    if (this.has('gigant')) {
+      const at = new THREE.Vector3(this.pos.x + a.dashDir.x * 2.6, this.pos.y + 0.15, this.pos.z + a.dashDir.z * 2.6);
+      game.effects.shapes.shock(at, 0.4, this.meleeReach, { color: 0xffe2a0, dur: 0.38, boost: 1.3, alpha: 0.6, width: 0.22 });
+      game.effects.dust(at, 10, 1.6);
+      game.effects.shards(at, 0x6a5a4a, 6, 1.6);
+      game.audio.thud(1);
+    }
     const m = def.melee!;
     const fin = a.finisher;
     let range = m.range + this.rangeBonus + 0.15;
@@ -1329,6 +1438,9 @@ export class Player {
   }
 
   private heavyHit(game: Game, a: Attack, idx: number): void {
+    if (idx === 0 && this.has('blutmond')) game.forgeMelee.crescent(game, this.attackYaw, true);
+    if (idx === 0 && this.has('beben')) for (const off of [-0.45, 0, 0.45]) game.forgeMelee.fissure(game, this.attackYaw + off, 1.6 * a.scale);
+    if (this.has('konter')) game.projectiles.deflect(game, this.pos, this.meleeReach + 2.5, this.attackYaw);
     const def = this.meleeDef;
     const m = def.melee!;
     const range = m.range + this.rangeBonus;
@@ -1380,7 +1492,6 @@ export class Player {
         game.shake(1.1);
         game.kick(0, -1, 0, 8);
         game.punch(-4);
-        game.hitStop(0.19);
         break;
       }
       case 'lunge': {
@@ -1403,15 +1514,23 @@ export class Player {
         break;
       }
       case 'iai': {
-        let n = 0;
-        for (const e of game.enemies.list) {
-          if (e.dead) continue;
-          const d = distToSegment2D(e.pos, a.from, a.to);
-          if (d - e.radius > 1.8) continue;
-          const { dmg, crit } = this.roll(m.dmg * this.meleeMult * m.heavyMult * s, (m.onHit?.crit ?? 0) + 0.25);
-          game.damageEnemy(e, dmg, crit, a.dashDir.x, a.dashDir.z, 8 * kb, 'sword', { kind: 'slash', swipe: n % 2 ? 1 : -1, heavy: true, launch: 5, power: 1.3 });
-          if (m.onHit) game.applyOnHit(e, m.onHit, dmg);
-          n++;
+        const from = a.from.clone();
+        const to = a.to.clone();
+        const cut = (ghost: boolean): number => {
+          let hit = 0;
+          for (const e of game.enemies.list) {
+            if (e.gone) continue;
+            const d = distToSegment2D(e.pos, from, to);
+            if (d - e.radius > 1.8) continue;
+            this.strike(game, e, m.heavyMult * s, fx, fz, 8 * kb, { kind: 'slash', swipe: hit % 2 ? 1 : -1, heavy: true, launch: 5, power: 1.3, bonusCrit: 0.25, ghost });
+            hit++;
+          }
+          return hit;
+        };
+        const n = cut(false);
+        if (this.has('echo')) {
+          const mid = from.clone().lerp(to, 0.5);
+          game.forgeMelee.echo(game, mid, Math.atan2(fx, fz), from.distanceTo(to) / 2 + 1.5, -2, () => cut(true));
         }
         // der Schnitt blitzt erst nach dem Durchlauf auf
         const len = Math.hypot(a.to.x - a.from.x, a.to.z - a.from.z);
@@ -1422,7 +1541,6 @@ export class Player {
         game.effects.bolt(this.tmpB, this.tmpA, def.color, 0.05, 0.3);
         if (n > 0) {
           game.audio.swordHit(true, 'slash');
-          game.hitStop(0.2);
           game.screenFlash(def.color, 0.22);
         }
         game.shake(0.65);
@@ -1456,7 +1574,7 @@ export class Player {
       }
       case 'storm': {
         const targets = game.enemies.list
-          .filter((e) => !e.dead && Math.hypot(e.pos.x - P.x, e.pos.z - P.z) < 13)
+          .filter((e) => !e.gone && Math.hypot(e.pos.x - P.x, e.pos.z - P.z) < 13)
           .sort((x, y) => Math.hypot(x.pos.x - P.x, x.pos.z - P.z) - Math.hypot(y.pos.x - P.x, y.pos.z - P.z))
           .slice(0, 6 + Math.round(s * 2));
         const dmg = m.dmg * this.meleeMult * m.heavyMult * s;
@@ -1473,7 +1591,37 @@ export class Player {
         game.audio.thunder();
         game.screenFlash(def.color, 0.28);
         game.shake(0.85);
-        game.hitStop(0.11);
+        break;
+      }
+      case 'uppercut': {
+        if (idx === 0) {
+          // Aufwärtshaken: alles fliegt hoch
+          const r = range * 1.7 * s;
+          this.meleeHit(game, r, -2, m.heavyMult * s * 0.55, 1.5 * kb, true, { kind: 'blunt', launch: 15, power: 1.3, stun: 0.8 });
+          game.effects.beam(P, def.color, r * 0.3, 7, 0.45);
+          game.effects.ring(ground, def.color, 0.4, r * 1.2, 0.35, 1, true);
+          game.effects.embers(ground, def.color, 26, r * 0.7, 9);
+          game.audio.heavySwing();
+          game.shake(0.45);
+          game.punch(2.5);
+        } else {
+          const r = 6 * s;
+          this.meleeHit(game, r, -2, m.heavyMult * s, 16 * kb, true, { kind: 'blunt', stun: 1.1, launch: 7, power: 1.6 });
+          game.effects.explosion(ground, r, def.color, 'earth');
+          game.effects.shapes.shock(ground, 0.5, r * 1.35, { color: 0xffd9a0, dur: 0.5, boost: 1.3, alpha: 0.6, width: 0.25 });
+          game.effects.decals.add('crack', P.x, P.z, r * 1.5, { color: 0x0c0806, opacity: 0.85, life: 9 });
+          game.audio.explosion(1);
+          game.audio.bossSlam();
+          game.shake(1);
+          game.kick(0, -1, 0, 7);
+          game.punch(-4);
+        }
+        break;
+      }
+      case 'rift': {
+        game.forgeMelee.rift(game, this.attackYaw, 12 * s, m.heavyMult * s);
+        game.shake(0.45);
+        game.punch(-2);
         break;
       }
       default:
@@ -1481,26 +1629,67 @@ export class Player {
     }
   }
 
+  /** Drachenodem: ein Feuerkegel, der über das Feld fegt (`k` = 0..1 des Schwenks). */
+  private breathe(dt: number, game: Game, a: Attack, k: number): void {
+    const def = this.meleeDef;
+    const m = def.melee!;
+    const reach = (8 + this.rangeBonus) * a.scale;
+    const yaw = this.attackYaw + lerp(-1.15, 1.15, smooth(k));
+    const fx = Math.sin(yaw);
+    const fz = Math.cos(yaw);
+    const mouth = this.tmpA.set(this.pos.x + fx * 1.2, this.pos.y + 1.15, this.pos.z + fz * 1.2);
+    // Flammenzungen schießen aus der Klinge, wachsen und verglühen am Ende des Kegels
+    const n = Math.min(14, Math.ceil(dt * 620));
+    for (let i = 0; i < n; i++) {
+      const spread = (Math.random() - 0.5) * 0.62;
+      const a = yaw + spread;
+      const sp = reach * (2.6 + Math.random() * 1.1);
+      const hot = Math.random();
+      game.effects.emit({
+        x: mouth.x + fx * Math.random() * 0.6,
+        y: mouth.y + (Math.random() - 0.5) * 0.25,
+        z: mouth.z + fz * Math.random() * 0.6,
+        vx: Math.sin(a) * sp,
+        vy: (Math.random() - 0.55) * 1.6,
+        vz: Math.cos(a) * sp,
+        life: 0.22 + Math.random() * 0.2,
+        size: hot < 0.3 ? 0.22 : 0.34,
+        grow: 3.6,
+        color: hot < 0.3 ? 0xffe09a : hot < 0.75 ? 0xff8a20 : def.color,
+        boost: hot < 0.3 ? 3 : 2,
+        alpha: 0.75,
+        drag: 1.6,
+      });
+    }
+    game.effects.sparks(mouth, fx, 0.08, fz, 0xffb050, 3, 18, 0.45);
+    a.tickT -= dt;
+    if (a.tickT > 0) return;
+    a.tickT = 0.13;
+    this.meleeHit(game, reach, Math.cos(0.36), m.heavyMult * a.scale, 2.5 * this.stats.knockback, false, { kind: 'magic', dirX: fx, dirZ: fz, quiet: true, power: 0.55 });
+    this.tmpB.set(this.pos.x + fx * reach * 0.65, 0, this.pos.z + fz * reach * 0.65);
+    this.tmpB.y = game.world.heightAt(this.tmpB.x, this.tmpB.z);
+    game.effects.decals.add('scorch', this.tmpB.x, this.tmpB.z, 2.6, { color: 0x140804, opacity: 0.6, life: 5 });
+    game.effects.embers(this.tmpB, def.color, 6, 1.4, 3);
+    game.audio.swing(0, false, 'sweep');
+    game.shake(0.12);
+  }
+
   /** Lunge: alles in der Nähe des Spielers während des Sturmangriffs trifft einmal. */
   private hitAlong(game: Game, radius: number, mult: number, a: Attack): void {
-    const m = this.meleeDef.melee!;
     let any = false;
     for (const e of game.enemies.list) {
-      if (e.dead || a.hitSet.has(e.id)) continue;
+      if (e.gone || a.hitSet.has(e.id)) continue;
       const dx = e.pos.x - this.pos.x;
       const dz = e.pos.z - this.pos.z;
       if (Math.hypot(dx, dz) - e.radius > radius) continue;
       a.hitSet.add(e.id);
-      const { dmg, crit } = this.roll(m.dmg * this.meleeMult * mult, m.onHit?.crit ?? 0);
       // seitlich wegschleudern
       const side = dx * a.dashDir.z - dz * a.dashDir.x > 0 ? 1 : -1;
-      game.damageEnemy(e, dmg, crit, a.dashDir.z * side, -a.dashDir.x * side, 10 * this.stats.knockback, 'sword', { kind: 'pierce', heavy: true, launch: 5 });
-      if (m.onHit) game.applyOnHit(e, m.onHit, dmg);
+      this.strike(game, e, mult, a.dashDir.z * side, -a.dashDir.x * side, 10 * this.stats.knockback, { kind: 'pierce', heavy: true, launch: 5 });
       any = true;
     }
     if (any) {
       game.audio.swordHit(false, 'pierce');
-      game.hitStop(0.05);
       game.shake(0.25);
     }
   }
@@ -1526,24 +1715,28 @@ export class Player {
       set?: Set<number>;
       dirX?: number;
       dirZ?: number;
+      /** Wiederholung durch das Schattenecho */
+      ghost?: boolean;
     } = {},
   ): number {
-    const def = this.meleeDef;
-    const m = def.melee!;
-    const stats = this.stats;
+    const m = this.meleeDef.melee!;
+    if (!opts.ghost && this.has('echo')) {
+      const center = opts.center ? opts.center.clone() : this.pos.clone();
+      const dirX = opts.dirX ?? this.facing.x;
+      const dirZ = opts.dirZ ?? this.facing.z;
+      const replay = { ...opts, center, dirX, dirZ, set: undefined, ghost: true };
+      game.forgeMelee.echo(game, center, Math.atan2(dirX, dirZ), radius, arcCos, () => this.meleeHit(game, radius, arcCos, mult, knockback, heavy, replay));
+    }
     const cx = opts.center ? opts.center.x : this.pos.x;
     const cz = opts.center ? opts.center.z : this.pos.z;
     const faceX = opts.dirX ?? this.facing.x;
     const faceZ = opts.dirZ ?? this.facing.z;
     const kind = opts.kind ?? 'slash';
     const swipe = opts.swipe ?? 1;
-    const riposte = this.riposteT > 0;
     let hits = 0;
-    let totalDmg = 0;
     let anyCrit = false;
-    let anyKill = false;
     for (const e of game.enemies.list) {
-      if (e.dead || opts.set?.has(e.id)) continue;
+      if (e.gone || opts.set?.has(e.id)) continue;
       const dx = e.pos.x - cx;
       const dz = e.pos.z - cz;
       const dist = Math.hypot(dx, dz) || 0.0001;
@@ -1553,12 +1746,6 @@ export class Player {
       // ganz nah dran trifft immer
       if (arcCos > -1 && dist - e.radius > 0.6 && nx * faceX + nz * faceZ < arcCos) continue;
       opts.set?.add(e.id);
-      const r = this.roll(m.dmg * this.meleeMult * mult, m.onHit?.crit ?? 0);
-      let { dmg, crit } = r;
-      if (riposte) {
-        dmg *= crit ? 1.35 : stats.critMult * 1.2;
-        crit = true;
-      }
       // Gegner fliegen in Schwungrichtung mit
       if (kind === 'slash' && !opts.center) {
         nx += -faceZ * swipe * 0.55;
@@ -1567,31 +1754,24 @@ export class Player {
         nx /= l;
         nz /= l;
       }
-      game.damageEnemy(e, dmg, crit, nx, nz, opts.pull ? 0 : knockback, 'sword', {
+      const { crit } = this.strike(game, e, mult, nx, nz, opts.pull ? 0 : knockback, {
         kind,
         swipe,
         heavy,
         launch: opts.launch,
         power: opts.power,
-        color: def.color,
+        ghost: opts.ghost,
       });
-      if (opts.pull) e.pull(this.pos.x, this.pos.z, opts.pull);
+      if (opts.pull) e.pull(cx, cz, opts.pull);
       if (opts.stun) e.applyStun(opts.stun);
       if (opts.slow) e.applySlow(opts.slow[0], opts.slow[1]);
-      if (m.onHit) game.applyOnHit(e, m.onHit, dmg);
       hits++;
-      if (e.dead) anyKill = true;
-      totalDmg += dmg;
       if (crit) anyCrit = true;
       if (hits >= 45) break;
     }
     if (hits > 0) {
-      if (riposte) this.riposteT = 0;
       if (!opts.quiet) {
         game.audio.swordHit(heavy, kind === 'magic' ? 'slash' : kind === 'stick' ? 'pierce' : kind);
-        // Standbild je nach Wucht: ca. 3 (Dolche) bis 10 Frames (Finisher), mehr bei Krit und Kill
-        const stop = heavy ? 0.15 : m.style === 'dual' ? 0.045 : m.style === 'smash' ? 0.12 : 0.075;
-        game.hitStop(stop + (anyCrit ? 0.03 : 0) + (anyKill ? 0.018 : 0) + Math.min(0.025, hits * 0.004));
         game.shake(heavy ? 0.55 : m.style === 'dual' ? 0.14 : 0.24);
         // Kamerastoß in Schlagrichtung
         if (kind === 'slash') game.kick(-faceZ * swipe, -0.12, faceX * swipe, heavy ? 3.6 : 1.7);
@@ -1599,9 +1779,81 @@ export class Player {
         if (heavy) game.punch(-2.4);
         else if (anyCrit) game.punch(-1);
       }
-      if (stats.lifesteal > 0) this.heal(totalDmg * stats.lifesteal);
     }
     return hits;
+  }
+
+  /**
+   * Ein einzelner Nahkampftreffer – der gemeinsame Weg für Hiebe, fliegende
+   * Klingen und alles andere, damit jede Mutation überall gleich wirkt.
+   */
+  strike(
+    game: Game,
+    e: Enemy,
+    mult: number,
+    nx: number,
+    nz: number,
+    knockback: number,
+    o: {
+      kind?: HitKind;
+      swipe?: number;
+      heavy?: boolean;
+      launch?: number;
+      power?: number;
+      bonusCrit?: number;
+      /** Schattenecho */
+      ghost?: boolean;
+      /** Folgeschaden einer Mutation: keine Abschwächung, keine neuen Effekte */
+      raw?: boolean;
+    } = {},
+  ): { dmg: number; crit: boolean } {
+    const def = this.meleeDef;
+    const m = def.melee!;
+    const charged = !!this.atk?.heavy;
+    const countering = this.has('konter') && (e.action !== 'none' || e.threatens(this.pos.x, this.pos.z));
+    // Mutationen, die direkte Treffer schwächen, stapeln sich nicht
+    let factor = 1;
+    if (o.ghost) factor = 1.8;
+    else if (!o.raw) {
+      if (this.has('echo')) factor = Math.min(factor, 0.35);
+      if (this.has('siegel') && !charged) factor = Math.min(factor, 0.35);
+      if (this.has('billard')) factor = Math.min(factor, 0.65);
+      if (this.has('beben')) factor = Math.min(factor, 0.45);
+      if (this.has('brand') && !charged) factor = Math.min(factor, 0.55);
+      if (this.has('sprint') && !charged) factor = Math.min(factor, 0.45);
+      if (this.has('konter')) factor = countering ? 6 : Math.min(factor, 0.25);
+    }
+    let { dmg, crit } = this.roll(m.dmg * this.meleeMult * mult * factor, (m.onHit?.crit ?? 0) + (o.bonusCrit ?? 0));
+    if (this.riposteT > 0 && !o.ghost && !o.raw) {
+      dmg *= crit ? 1.35 : this.stats.critMult * 1.2;
+      crit = true;
+      this.riposteT = 0;
+    }
+    const billard = this.has('billard') && !o.raw;
+    game.damageEnemy(e, dmg, crit, nx, nz, billard ? 0 : knockback, 'sword', {
+      kind: o.kind ?? 'slash',
+      swipe: o.swipe,
+      heavy: o.heavy,
+      launch: o.launch,
+      power: o.power,
+      color: def.color,
+    });
+    if (m.onHit) game.applyOnHit(e, m.onHit, dmg);
+    if (this.stats.lifesteal > 0) this.heal(dmg * this.stats.lifesteal);
+    if (countering && !o.raw && !o.ghost) {
+      e.applyStun(1.4);
+      // goldenes Kreuz: die Parade sitzt
+      const at = new THREE.Vector3(e.pos.x, e.pos.y + e.height * 0.6, e.pos.z);
+      for (const roll of [0.75, -0.75]) game.effects.shapes.streak(at, this.attackYaw + Math.PI / 2, -2.3, 2.3, 0.6, { color: 0xffc83a, dur: 0.32, boost: 2.3, roll });
+      game.effects.burst(at, 0xffd35a, 22, 8, { up: 0.5, life: 0.45, size: 0.13, gravity: 6 });
+      game.effects.glint(e.pos.x, e.pos.y + e.height * 0.7, e.pos.z, 0xffe9a8, 3, 0.2);
+      game.effects.ring(e.pos, 0xffe9a8, 0.3, 3.2, 0.35, 1, true);
+      game.audio.crit();
+      game.punch(-2);
+    }
+    if (this.has('siegel') && !charged && !o.raw && !o.ghost && !e.dead) game.forgeMelee.addSeal(e);
+    if (billard) game.forgeMelee.launch(e, nx, nz);
+    return { dmg, crit };
   }
 
   /** Nach perfektem Ausweichen: der nächste Schlag sitzt. */
@@ -1624,6 +1876,8 @@ export class Player {
     switch (a.kind) {
       case 'cyclone':
         return 0.85;
+      case 'breath':
+        return 0.45;
       case 'whirl':
       case 'reap':
       case 'chainwhirl':
@@ -1651,17 +1905,35 @@ export class Player {
       this.bowDrawing = true;
       this.bowCharge = 0;
       this.autoT = 0;
+      this.spin = 0;
       this.placeRanged(true);
       game.audio.bowDraw();
+      // Dauerfeuer-Waffen stellen ihren Wachposten sofort auf
+      if (r.charge <= 0 && this.has('wache')) game.forgeRanged.plant(game, def);
     }
     if (!this.bowDrawing) return;
 
+    if (this.has('strahl')) {
+      if (input.right) {
+        game.forgeRanged.fireBeam(dt, game, def, this.muzzlePos(r.pose));
+        this.bowCharge = game.forgeRanged.beamCharge;
+        this.kick = Math.max(this.kick, 0.25);
+      } else {
+        this.bowDrawing = false;
+        this.bowCharge = 0;
+        this.placeRanged(false);
+      }
+      return;
+    }
+
     if (r.charge > 0) {
       if (input.right) {
-        this.bowCharge = Math.min(1, this.bowCharge + (dt * this.stats.bowChargeSpeed) / r.charge);
+        this.bowCharge = Math.min(1, this.bowCharge + (dt * this.stats.bowChargeSpeed) / (r.charge * (this.has('komet') ? 1.5 : 1)));
       } else {
         const canShoot = this.bowCharge >= MIN_RANGED_CHARGE;
         if (canShoot) this.fireRanged(game, this.bowCharge);
+        // kurzes Antippen: Splitter zurückrufen, Minen zünden, Sterne entfesseln
+        else this.tapRanged(game);
         this.bowDrawing = false;
         this.bowCharge = 0;
         if (r.pose !== 'throw' || !canShoot) this.placeRanged(false);
@@ -1670,27 +1942,146 @@ export class Player {
       // Dauerfeuer
       this.autoT -= dt;
       if (this.autoT <= 0) {
-        this.autoT += 1 / ((r.rate ?? 6) * Math.sqrt(this.stats.bowChargeSpeed));
+        const rate = r.spinup ? lerp(r.rate ?? 6, r.spinup, this.spin) : (r.rate ?? 6);
+        const slow = this.has('komet') ? 8 : this.has('mine') ? 3.5 : this.has('schild') ? 1.6 : 1;
+        this.autoT += slow / (rate * Math.sqrt(this.stats.bowChargeSpeed));
         if (this.autoT < 0) this.autoT = 0;
-        this.fireRanged(game, 0.5);
+        if (this.has('regen')) game.forgeRanged.drizzle(game, def);
+        else if (!this.has('wache')) this.fireRanged(game, 0.5);
+      }
+      if (r.spinup) {
+        this.spin = Math.min(1, this.spin + dt / 2.2);
+        this.bowCharge = this.spin;
       }
       if (!input.right) {
         this.bowDrawing = false;
+        this.bowCharge = 0;
         this.placeRanged(false);
+        this.tapRanged(game);
+        if (this.has('warp')) game.forgeRanged.warpTo(game, game.aimPoint, this.rangedBase(def, 0.5) * 3, def.color);
       }
     }
+  }
+
+  private tapRanged(game: Game): void {
+    if (this.has('rueckruf')) game.forgeRanged.recall(game);
+    if (this.has('mine')) game.forgeRanged.detonateMines(game);
+    if (this.has('schild') && this.rangedDef.ranged!.charge > 0) game.forgeRanged.releaseShield(game);
+  }
+
+  /** Abschusspunkt der Fernkampfwaffe in der Welt. */
+  private muzzlePos(pose: string): THREE.Vector3 {
+    const origin = new THREE.Vector3();
+    if (pose === 'bow') this.bowArrowOrigin(origin);
+    else if (pose === 'throw') this.throwHolder.getWorldPosition(origin);
+    else this.rangedMuzzle.getWorldPosition(origin);
+    return origin;
+  }
+
+  /** Schaden eines Geschosses von `def` bei Spannung `c`. */
+  private rangedBase(def: WeaponDef, c: number): number {
+    const r = def.ranged!;
+    const k =
+      r.charge > 0
+        ? 0.45 + (r.chargedMult - 0.45) * clamp((c - MIN_RANGED_CHARGE) / (1 - MIN_RANGED_CHARGE), 0, 1)
+        : 1;
+    return r.dmg * this.rangedMult * this.levelMult(def.id) * k;
   }
 
   private fireRanged(game: Game, c: number): void {
     const def = this.rangedDef;
     const r = def.ranged!;
+    const full = r.charge > 0 && c >= 0.98;
+
+    if (this.has('wache')) {
+      game.forgeRanged.plant(game, def);
+      this.kick = 1;
+      return;
+    }
+    if (this.has('regen')) {
+      game.forgeRanged.barrage(game, def, c);
+      this.kick = 1;
+      return;
+    }
+    if (this.has('mine') || this.has('schild') || this.has('komet')) {
+      const base = this.rangedBase(def, c);
+      if (this.has('mine')) game.forgeRanged.throwMines(game, def, c, base);
+      else if (this.has('schild')) game.forgeRanged.addShield(game, def, c, base);
+      else game.forgeRanged.comet(game, def, this.muzzlePos(r.pose), base);
+      this.kick = 1;
+      if (r.pose === 'throw') {
+        this.throwT = 0;
+        this.placeRanged(false);
+      }
+      return;
+    }
+
+    const origin = this.muzzlePos(r.pose);
+    this.volley(game, def, c, origin, game.aimPoint, 1, true);
+
+    game.audio.bowShoot(full);
+    game.shake(r.charge > 0 ? 0.1 + c * 0.24 : 0.04);
+    game.kick(-game.aimDir.x, 0, -game.aimDir.z, r.charge > 0 ? 0.6 + c * 2 : 0.35);
+    if (r.charge > 0) game.punch(full ? 2.4 : 0.8);
+    game.effects.glint(origin.x, origin.y, origin.z, def.color, full ? 1.2 : 0.6, 0.1);
+    game.effects.burst(origin, def.color, r.charge > 0 ? 4 + Math.round(c * 6) : 2, 4, { up: 0.3, life: 0.3, size: 0.1, gravity: 0, dir: game.aimDir });
+    if (full) game.effects.ring(this.pos, def.color, 0.4, 1.8, 0.3, 0.4, true);
+    this.kick = 1;
+    if (r.recoil) {
+      // Rückstoß wirft den Schützen nach hinten
+      const push = (14 + c * 16) * r.recoil;
+      this.vel.x -= game.aimDir.x * push;
+      this.vel.z -= game.aimDir.z * push;
+      game.effects.dust(this.pos, 9, 0.9);
+      game.effects.smoke(origin, 6, 0.4);
+      game.audio.explosion(0.7);
+    }
+    if (r.pose === 'throw') {
+      this.throwT = 0;
+      this.placeRanged(false);
+    }
+  }
+
+  /** Ein Geschoss des Sternenregens, senkrecht auf `at`. */
+  rainShot(game: Game, def: WeaponDef, c: number, at: THREE.Vector3): void {
+    const r = def.ranged!;
+    const stats = this.stats;
+    const dmg = this.rangedBase(def, Math.max(c, MIN_RANGED_CHARGE)) * 0.8;
+    const hooks = game.forgeRanged.hooks(game, def, true, false, dmg);
+    const top = new THREE.Vector3(at.x + (Math.random() - 0.5) * 3, at.y + 17, at.z + (Math.random() - 0.5) * 3);
+    if (r.proj === 'lightning') {
+      game.effects.bolt(top, at, def.color, 0.12, 0.28);
+      game.projectiles.explodeAt(game, at, 2.1, dmg * 1.3, def.color, r.onHit, undefined, 'shock', hooks.onStrike);
+      hooks.onEnd?.(at, null);
+      return;
+    }
+    const dir = at.clone().sub(top).normalize();
+    const crit = Math.random() < stats.critChance + (r.onHit?.crit ?? 0);
+    game.projectiles.spawnShot({
+      kind: r.proj,
+      origin: top,
+      dir,
+      speed: 44,
+      dmg: dmg * (crit ? stats.critMult : 1),
+      crit,
+      pierce: 0,
+      knock: 6,
+      color: def.color,
+      charged: true,
+      explode: Math.max(1.7, (r.explode ?? 0) * 0.8),
+      onHit: r.onHit,
+      ...hooks,
+    });
+  }
+
+  /** Eine Salve der Waffe `def` von `origin` auf `aim` – für den Spieler und seine Wachposten. */
+  volley(game: Game, def: WeaponDef, c: number, origin: THREE.Vector3, aim: THREE.Vector3, mult: number, own: boolean): void {
+    const r = def.ranged!;
     const stats = this.stats;
     const full = r.charge > 0 && c >= 0.98;
-    const k =
-      r.charge > 0
-        ? 0.45 + (r.chargedMult - 0.45) * clamp((c - MIN_RANGED_CHARGE) / (1 - MIN_RANGED_CHARGE), 0, 1)
-        : 1;
-    const dmgBase = r.dmg * this.rangedMult * k;
+    const base = this.rangedBase(def, c) * mult;
+    // Rückruf: der Schaden steckt im Rückweg
+    const dmgBase = own && this.forge.has(def.id, 'rueckruf') ? base * 0.65 : base;
     const kind: ProjKind = full && r.chargedProj ? r.chargedProj : r.proj;
     const count = (full && r.chargedCount ? r.chargedCount : r.count) + (kind === 'lightning' ? 0 : stats.multishot);
     const pierce = r.pierce + stats.pierce + (full ? (r.chargedPierce ?? 0) : 0);
@@ -1698,14 +2089,8 @@ export class Player {
     const bounce = full ? (r.chargedBounce ?? r.bounce ?? 0) : (r.bounce ?? 0);
     const speed = r.speed * (r.pose === 'bow' ? 1 + 0.7 * c : 1 + 0.2 * c);
 
-    // Abschusspunkt
-    const origin = new THREE.Vector3();
-    if (r.pose === 'bow') this.bowArrowOrigin(origin);
-    else if (r.pose === 'throw') this.throwHolder.getWorldPosition(origin);
-    else this.rangedMuzzle.getWorldPosition(origin);
-
     // Ziel = Punkt unter dem Fadenkreuz (bei Wurfwaffen mit Fallausgleich)
-    const target = game.aimPoint.clone();
+    const target = aim.clone();
     if (r.gravity) {
       const d = Math.hypot(target.x - origin.x, target.z - origin.z);
       const tf = d / Math.max(1, speed);
@@ -1716,9 +2101,12 @@ export class Player {
 
     if (kind === 'lightning') {
       const chains = (full ? (r.chargedChain ?? r.chain ?? 3) : (r.chain ?? 3)) + stats.multishot;
-      const first = this.findAimedEnemy(game, origin, game.aimPoint);
+      const first = this.findAimedEnemy(game, origin, aim);
       const crit = Math.random() < stats.critChance + (r.onHit?.crit ?? 0);
-      game.projectiles.chainLightning(game, origin, first, game.aimPoint, dmgBase * (crit ? stats.critMult : 1), chains, crit, def.color, r.onHit);
+      const hooks = game.forgeRanged.hooks(game, def, own, true, base);
+      const end = first ? first.pos.clone().setY(first.pos.y + 1) : aim.clone();
+      game.projectiles.chainLightning(game, origin, first, aim, dmgBase * (crit ? stats.critMult : 1), chains, crit, def.color, r.onHit, undefined, hooks.onStrike);
+      hooks.onEnd?.(end, first && !first.dead ? first : null);
     } else {
       const spread = r.spread * (count > 1 ? 1 : 0);
       for (let i = 0; i < count; i++) {
@@ -1745,21 +2133,9 @@ export class Player {
           homing: r.homing,
           returns: r.returns,
           onHit: r.onHit,
+          ...game.forgeRanged.hooks(game, def, own, i === Math.floor(count / 2), base),
         });
       }
-    }
-
-    game.audio.bowShoot(full);
-    game.shake(r.charge > 0 ? 0.1 + c * 0.24 : 0.04);
-    game.kick(-game.aimDir.x, 0, -game.aimDir.z, r.charge > 0 ? 0.6 + c * 2 : 0.35);
-    if (r.charge > 0) game.punch(full ? 2.4 : 0.8);
-    game.effects.glint(origin.x, origin.y, origin.z, def.color, full ? 1.2 : 0.6, 0.1);
-    game.effects.burst(origin, def.color, r.charge > 0 ? 4 + Math.round(c * 6) : 2, 4, { up: 0.3, life: 0.3, size: 0.1, gravity: 0, dir });
-    if (full) game.effects.ring(this.pos, def.color, 0.4, 1.8, 0.3, 0.4, true);
-    this.kick = 1;
-    if (r.pose === 'throw') {
-      this.throwT = 0;
-      this.placeRanged(false);
     }
   }
 
@@ -1772,7 +2148,7 @@ export class Player {
     const dz = to.z - from.z;
     const len2 = dx * dx + dy * dy + dz * dz || 1;
     for (const e of game.enemies.list) {
-      if (e.dead) continue;
+      if (e.gone) continue;
       const ex = e.pos.x - from.x;
       const ey = e.pos.y + e.height * 0.5 - from.y;
       const ez = e.pos.z - from.z;
@@ -1896,6 +2272,16 @@ export class Player {
       this.spinAngle = damp(this.spinAngle, target, 14, dt);
     }
 
+    if (this.showcasing) {
+      // Heldenpose: Klinge locker seitlich aufgestellt, Stand leicht geöffnet
+      const br = Math.sin(t * 2.4);
+      Object.assign(pose, { ax: -0.25 + br * 0.015, ay: 0, az: -0.44, f: -0.25, wx: 2.98, wz: -0.12, lax: -0.08, laz: 0.22, lf: -0.35, twist: 0.06 });
+      this.legL.rotation.x = -0.06;
+      this.legR.rotation.x = 0.1;
+    }
+    this.legL.rotation.z = this.showcasing ? 0.09 : 0;
+    this.legR.rotation.z = this.showcasing ? -0.09 : 0;
+
     this.armR.rotation.set(pose.ax, pose.ay, pose.az);
     this.foreR.rotation.x = pose.f;
     this.swordMesh.rotation.set(pose.wx, 0, pose.wz);
@@ -1917,13 +2303,14 @@ export class Player {
     }
 
     // ---- Waffen sichtbar / Ausrüst-Effekt
-    const hideMelee = this.bowDrawing || this.throwT >= 0;
+    const hideMelee = this.bowDrawing || this.throwT >= 0 || game.forgeMelee.bladeAway || (this.has('orbit') && !this.showcasing);
     this.swordMesh.visible = !hideMelee;
     this.offHolder.visible = !hideMelee;
     this.equipPop = Math.max(0, this.equipPop - dt * 3.2);
     const pop = 1 + Math.sin(this.equipPop * Math.PI) * 0.35;
-    this.meleeModel.root.scale.setScalar(pop);
-    if (this.offModel) this.offModel.root.scale.setScalar(pop);
+    this.giant = damp(this.giant, this.has('gigant') && !this.showcasing ? (this.offModel || this.meleeDef.melee!.style === 'thrust' ? 1.65 : 2.1) : 1, 7, dt);
+    this.meleeModel.root.scale.setScalar(pop * this.giant);
+    if (this.offModel) this.offModel.root.scale.setScalar(pop * this.giant);
 
     // ---- Aufladeleuchten der Nahkampfwaffe
     const def = this.meleeDef;
@@ -1996,6 +2383,19 @@ export class Player {
     this.updateCape(dt, true);
   }
 
+  /** Hauptmenü: in Pose vor der Kamera – atmet, der Umhang weht. */
+  showcase(dt: number, yaw: number, game: Game): void {
+    this.time += dt;
+    this.yaw = yaw;
+    this.facing.set(Math.sin(yaw), 0, Math.cos(yaw));
+    this.groundY = game.world.heightAt(this.pos.x, this.pos.z);
+    this.group.position.copy(this.pos);
+    this.group.rotation.y = yaw;
+    this.showcasing = true;
+    this.animate(dt, game);
+    this.showcasing = false;
+  }
+
   private updateCape(dt: number, collide: boolean): void {
     this.group.updateMatrixWorld(true);
     this.cape.update(dt, this.rig.matrixWorld, {
@@ -2004,7 +2404,7 @@ export class Player {
       slopeZ: this.slopeZ,
       originX: this.pos.x,
       originZ: this.pos.z,
-      speed: Math.hypot(this.vel.x, this.vel.z),
+      speed: this.showcasing ? 2.6 : Math.hypot(this.vel.x, this.vel.z),
       faceX: this.facing.x,
       faceZ: this.facing.z,
       legBack: Math.max(0, Math.sin(this.legL.rotation.x), Math.sin(this.legR.rotation.x)),
@@ -2051,9 +2451,9 @@ export class Player {
     if (this.swordCharging) {
       const c = this.swordCharge;
       const j = Math.sin(t * 28) * 0.03 * c;
-      if (m.heavy === 'whirl' || m.heavy === 'reap' || m.heavy === 'chainwhirl' || m.heavy === 'cyclone') {
+      if (m.heavy === 'whirl' || m.heavy === 'reap' || m.heavy === 'chainwhirl' || m.heavy === 'cyclone' || m.heavy === 'breath') {
         Object.assign(p, { ax: -1.2 + j, ay: 1.3, az: 0.3, f: -0.3, wx: PI - 0.2, twist: 0.6 * c, lean: 0.1, hop: -0.06 * c });
-      } else if (m.heavy === 'lunge' || m.heavy === 'flurry' || m.heavy === 'iai') {
+      } else if (m.heavy === 'lunge' || m.heavy === 'flurry' || m.heavy === 'iai' || m.heavy === 'uppercut') {
         Object.assign(p, { ax: 0.3 + j, ay: -0.2, az: 0.15, f: -1.5, wx: PI, twist: -0.35 * c, lean: 0.2 * c, hop: -0.1 * c });
       } else {
         Object.assign(p, { ax: -2.7 - 0.3 * c + j, ay: 0.1, az: 0.15, f: -0.5, wx: PI - 0.2, lean: -0.15 * c });
@@ -2224,6 +2624,29 @@ export class Player {
             { t: 0.72, p: done },
           ];
           trail = [0.25, 0.6];
+          break;
+        }
+        case 'uppercut': {
+          const low: Partial<Pose> = { ax: 0.35, ay: 0.1, az: 0.1, f: -1.5, wx: PI, lax: 0.35, lay: -0.1, lf: -1.5, lwx: PI, lean: 0.4, hop: -0.3, stance: 1.2 };
+          const up: Partial<Pose> = { ax: -3.0, ay: 0.1, f: -0.15, wx: PI, lax: -2.9, lay: -0.1, lf: -0.2, lwx: PI, lean: -0.3, hop: 1.7, stance: 0.3 };
+          const down: Partial<Pose> = { ax: -0.5, ay: -0.2, f: -0.1, wx: PI - 0.4, lax: -0.5, lay: 0.2, lf: -0.1, lwx: PI - 0.4, lean: 0.62, hop: -0.3, stance: 1.4 };
+          keys = [
+            { t: 0.18, p: low },
+            { t: 0.3, snap: true, p: up },
+            { t: 0.45, p: up },
+            { t: 0.58, snap: true, p: down },
+            { t: 0.82, p: down },
+          ];
+          trail = [0.18, 0.7];
+          break;
+        }
+        case 'breath': {
+          const hold = (tw: number): Partial<Pose> => ({ ax: -1.5, ay: -tw * 0.7, az: 0.15, f: -0.1, wx: PI / 2, twist: tw, lean: 0.14, hop: -0.12, stance: 1 });
+          keys = [
+            { t: 0.12, p: hold(-0.85) },
+            { t: 0.9, p: hold(0.85) },
+          ];
+          trail = [0, 0];
           break;
         }
         case 'storm': {

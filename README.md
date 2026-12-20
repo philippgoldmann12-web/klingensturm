@@ -2,9 +2,9 @@
 
 # Klingensturm — Horden des Zwielichts
 
-Fork von [philippgoldmann12-web/klingensturm](https://github.com/philippgoldmann12-web/klingensturm) mit überarbeitetem Kampfgefühl und neuen visuellen Effekten. Die unveränderte Originalfassung läuft unter https://philippgoldmann12-web.github.io/klingensturm/.
+**Im Browser spielen:** https://philippgoldmann12-web.github.io/klingensturm/
 
-Ein 3D-Horden-Survivor im Browser (Three.js + Vite + TypeScript), komplett mit prozeduraler Grafik ohne externe Assets.
+Ein 3D-Horden-Survivor im Browser (Three.js + Vite + TypeScript). Alle 3D-Modelle, Texturen, Effekte und Klänge entstehen im Code; nur Symbole und Schriften kommen von außen (siehe [Nachweise](#nachweise)).
 
 ## Starten
 
@@ -26,10 +26,12 @@ Produktions-Build: `npm run build`, Vorschau davon: `npm run preview`.
 | Linke Maustaste | Aktive **Nahkampfwaffe** – Klick = Kombo (schlägt schon beim Drücken), **gedrückt halten** und loslassen = Spezialangriff der Waffe |
 | Rechte Maustaste | Aktive **Fernkampfwaffe** – **gedrückt halten** lädt auf; erst ab halber Spannung löst Loslassen einen Schuss aus (Dauerfeuerwaffen schießen, solange gehalten wird). Beim Zielen Schulterblick, Fadenkreuz frei nach oben/unten |
 | `1` … `9`, `0` | Waffe aus Slot 1–10 ausrüsten (Nahkampf → Linksklick, Fernkampf → Rechtsklick) |
-| `Q` | Superattacke entfesseln (ab Stufe 10, lädt durch Kills) |
+| `Q` | Superattacke entfesseln (ab Stufe 7, lädt durch Kills) |
 | Mausrad | Kameraabstand ändern |
 | `Shift` / `Leertaste` | Sprint-Ausweichen mit kurzer Unverwundbarkeit, im letzten Moment = perfektes Ausweichen |
 | `1` `2` `3` / Klick | Upgrade-Karte bei Stufenaufstieg wählen |
+| `E` | Kristallader abbauen / Sonderbaum fällen |
+| `F` (Startmenü) | Die Schmiede öffnen |
 | `Esc` / `P` | Pause (Klick auf den Pause-Bildschirm setzt fort, dort auch die Stärke des Kamerawackelns) |
 | `M` | Ton stumm schalten |
 
@@ -37,14 +39,14 @@ Produktions-Build: `npm run build`, Vorschau davon: `npm run preview`.
 
 - **Direkt:** Der Schlag startet beim Drücken der Taste. Frühe Klicks werden gepuffert, der nächste Kombo-Schritt bricht die Erholung ab.
 - **Zielhilfe:** Nahkampfangriffe richten sich auf den nächsten Gegner in Blickrichtung aus und machen einen kurzen Ausfallschritt.
-- **Wucht:** Hit-Stop je nach Waffe und Treffer, zitternde und weggeschleuderte Gegner, zerberstende Körper, Kamerastoß in Schlagrichtung.
+- **Wucht:** zitternde und weggeschleuderte Gegner, zerberstende Körper, Kamerastoß in Schlagrichtung.
 - **Finisher:** Der letzte Schlag jeder Kombo trifft härter und hat eine eigene Animation.
 - **Perfektes Ausweichen:** Kurz vor einem Treffer ausweichen bringt Zeitlupe, eine kürzere Abklingzeit und einen garantierten kritischen Gegenschlag.
 - **Kombozähler:** Treffer in Folge zählen hoch (Stark, Wütend, Klingensturm, Entfesselt).
 
 ## Schwierigkeit
 
-Vor jeder Runde wählst du im Startbildschirm eine von fünf Stufen (Maus, `←`/`→` oder `1`–`5`, `Enter` startet). Die Wahl wird gespeichert. Sie verändert nur die Gegner: mehr Leben und mehr Schaden (auch Projektile und Boss-Angriffe).
+Vor jeder Runde wählst du im Startbildschirm eine von fünf Stufen (Maus, `←`/`→` oder `1`–`5`, `Enter` startet). Die Wahl wird gespeichert. Sie gibt den Gegnern mehr Leben und mehr Schaden (auch Projektile und Boss-Angriffe) und dir mehr Schmiede-Material.
 
 | Stufe | Gegnerleben | Gegnerschaden |
 | --- | --- | --- |
@@ -56,7 +58,7 @@ Vor jeder Runde wählst du im Startbildschirm eine von fünf Stufen (Maus, `←`
 
 ## Superattacken
 
-Ab **Stufe 10** (und alle 10 Stufen erneut) wählst du aus **drei Superattacken**. Sie laden sich durch **Kills** auf (Brute = 2, Boss = 10 Punkte) und werden mit **Q** entfesselt – mit Zeitstopp, Schriftband, verdunkelter Welt und viel Schaden. Wählst du dieselbe Attacke erneut, steigt sie bis Stufe III (mehr Schaden, schneller geladen).
+Ab **Stufe 7** (danach bei 20, 30, 40 …) wählst du aus **drei Superattacken**. Sie laden sich durch **Kills** auf (Brute = 2, Boss = 10 Punkte) und werden mit **Q** entfesselt – mit Zeitstopp, Schriftband, verdunkelter Welt und viel Schaden. Wählst du dieselbe Attacke erneut, steigt sie bis Stufe III (mehr Schaden, schneller geladen).
 
 | Superattacke | Wirkung |
 | --- | --- |
@@ -66,6 +68,97 @@ Ab **Stufe 10** (und alle 10 Stufen erneut) wählst du aus **drei Superattacken*
 | ❄️ Eiszeit | Frostwelle friert alles in Eiskristallen ein, die dann zerspringen |
 | ☀️ Sonnenlanze | Riesiger Lichtstrahl, den du mit der Maus über das Schlachtfeld ziehst |
 | 🌀 Leerenstrudel | Schwarzes Loch saugt alle Gegner ein und kollabiert in einer Explosion |
+
+## Die Schmiede
+
+Die Schmiede ist ein eigenes Fenster im **Hauptmenü** (Knopf *Schmiede* oder `F`). Während einer Runde öffnet sie sich nicht: Dort sammelst du Material, hinterher baust du damit. Der Fortschritt wird im Browser gespeichert.
+
+Dort kannst du:
+
+- **Neue Waffen schmieden.** Sechs Waffen gibt es nur hier. Erst wenn sie gebaut sind, tauchen sie auch in den Runden auf.
+- **Waffen aufwerten** (Stufe 1–5). Jede Stufe gibt mehr Schaden (bis ×1,75), bis zu drei Mutationsplätze gibt es ab Stufe 4. Das geht auch mit den Waffen, die du in den Runden findest.
+- **Mutationen einsetzen und umbauen** (kostenlos).
+- **Startwaffen wählen** – deine beiden Waffen für die nächste Runde (Start- und Schmiedewaffen).
+
+| Schmiedewaffe | Art | So kämpft sie |
+| --- | --- | --- |
+| Titanenfäuste | Nah | Rasende Hiebfolgen; aufgeladen Aufwärtshaken und Bodenschlag |
+| Leerenklinge | Nah | Aufgeladen reißt sie einen Riss, der ansaugt und kollabiert |
+| Drachenzahn | Nah | Schweres Großschwert; aufgeladen Feueratem |
+| Funkenrepetierer | Fern | Dauerfeuer, das immer schneller wird |
+| Runenkanone | Fern | Schwere Kugeln mit Explosion und Rückstoß |
+| Winterauge | Fern | Schwebende Frostkugel, die Blitze auf Gegner schleudert |
+
+### Material
+
+| Material | Woher | Wofür |
+| --- | --- | --- |
+| Schattenstahl | Fast alle Gegner, Bonus nach jeder Welle | Alles |
+| Seelenglas | Brocken und Spezialisten | Aufwerten, manche Waffen |
+| Dämonenkern | Nur Bosse | Die stärksten Waffen, Stufe 5 |
+| Glut-, Frost-, Sturmkristall | Kristalladern auf der Karte | Schmiedewaffen und höhere Stufen |
+| Eisenholz | Eisenholzbäume | Nahkampf: Bau und Aufwerten |
+| Mondholz | Mondweiden | Fernkampf: Bau und Aufwerten |
+| Blutholz | Blutbäume | Die schweren Waffen, alle Waffen ab Stufe 4 |
+
+Eingesammeltes Material bleibt dir auch, wenn du fällst.
+
+### Wie viel es gibt
+
+Je weiter du kommst und je höher die Schwierigkeit, desto mehr Material gibt es.
+
+| Schwierigkeit | Beute-Faktor | Zusätzliche Vorkommen |
+| --- | --- | --- |
+| Crying Baby | ×0,7 | – |
+| Breadstick | ×0,85 | – |
+| Normal | ×1 | +1 |
+| Wolfram | ×1,35 | +2 |
+| Atomic Bomb | ×1,75 | +3 |
+
+Adern und Bäume bringen pro Welle zusätzlich 10 % mehr, Gegner 5 % mehr.
+
+### Adern und Sonderbäume
+
+Mit **jeder Welle** verschwindet, was noch auf der Karte steht, und neue Vorkommen tauchen rund um dich auf: zu Beginn vier bis sieben, später bis zu zwölf, je zur Hälfte Kristalladern und Sonderbäume. Lichtsäulen und Pfeile am Bildrand zeigen dir den Weg. Mit `E` startet das passende Minispiel, das Spiel wartet solange.
+
+- **Kristallader:** Du schlägst die Erzbrocken mit der Spitzhacke ab. Treffer auf den leuchtenden Ring zählen dreifach.
+- **Sonderbaum:** Du fällst ihn im Takt: Klick oder Leertaste, wenn der schrumpfende Ring den Zielring trifft. Erst die eine Seite, dann die andere – dann kippt der Stamm.
+
+### Mutationen
+
+Mutationen machen die Waffe nicht bloß stärker, sondern ändern, wie man spielt. Sie gehören zur Waffe und lassen sich stapeln (widersprüchliche schließen sich aus).
+
+| Nahkampf | So spielst du dann |
+| --- | --- |
+| 🪃 Wurfklinge | Die Waffe fliegt zum Fadenkreuz und zurück; aufgeladen bleibt sie dort als Säge |
+| 🌀 Klingentanz | Geisterklingen kreisen von selbst; halten weitet den Kreis, loslassen schleudert sie hinaus |
+| 👥 Schattenecho | Schwache Hiebe, die ein Schatten 1 s später mit voller Wucht wiederholt – Fallen stellen |
+| 💨 Klingensprint | Der Sprint zerschneidet alles; Kills laden ihn sofort nach |
+| ⚖️ Richtersiegel | Klicks zeichnen, der aufgeladene Angriff sprengt alle Siegel auf dem Feld |
+| 🎱 Kanonenschlag | Getroffene fliegen als Kugeln und reißen weitere mit |
+| 🌙 Blutmond | Jeder Hieb schickt eine riesige Sichel und kostet Leben; Kills heilen |
+| 🛡️ Konterklinge | Sechsfacher Schaden gegen ausholende Gegner, sonst schwach; Geschosse parieren |
+| 🗡️ Titanenklinge | Riesige Waffe: viel Reichweite und Schaden, dafür träge |
+| 🪨 Erdspalter | Jeder Hieb treibt eine Felsspalte durch die Horde |
+| 👻 Phantomheer | Gefallene kämpfen als Geisterkrieger für dich |
+| 🔥 Brandspur | Du hinterlässt brennenden Boden, der aufgeladene Angriff sprengt ihn |
+
+| Fernkampf | So spielst du dann |
+| --- | --- |
+| ✨ Sprungschuss | Du teleportierst dich zum Einschlag |
+| 🧲 Rückruf | Geschosse bleiben liegen; RMB antippen reißt sie durch die Gegner zurück |
+| 🗼 Wachposten | Du stellst bis zu drei selbstfeuernde Kopien deiner Waffe auf |
+| 🔆 Dauerstrahl | RMB halten: ein Strahl, der heißer wird, solange er trifft |
+| ☄️ Sternenregen | Zielkreis am Boden, kurz darauf hagelt es von oben |
+| ⛓️ Kettenharpune | Treffer reißen Gegner heran, der nächste Hieb ist kritisch |
+| 🕳️ Singularität | Einschläge öffnen ein schwarzes Loch, das ansaugt und implodiert |
+| 🔗 Seelenfessel | Getroffene werden verkettet, Schaden springt auf alle über |
+| 💣 Sprengfallen | Statt zu schießen wirfst du Minen; RMB antippen zündet alle |
+| 🌟 Sternenschild | Geschosse kreisen um dich; RMB antippen feuert alle ab |
+| 💎 Splitterschuss | Jeder Treffer zerbirst in fünf Splitter |
+| ☄️ Komet | Langsames Aufladen, ein riesiger Komet pflügt durch alles |
+
+In der Cheat-Konsole: `rune <id>` (z. B. `rune strahl`), `rune weg`, `material [n]`, `freischalten`, `ader`, `baum`.
 
 ## Cheat-Konsole
 
@@ -77,9 +170,11 @@ Drücke **`-` `+` `I` `G` `P`** gleichzeitig (oder schnell nacheinander, innerha
 | `stufe <n>` · `autolevel` | Stufen überspringen · Upgrades automatisch wählen |
 | `gott` · `heilen` · `leben <max>` | Unverwundbar · volle Heilung · maximales Leben setzen |
 | `schaden <f>` · `tempo <f>` · `angriffstempo <f>` | Multiplikatoren für Schaden, Laufgeschwindigkeit, Angriffstempo |
-| `waffen` · `waffe <id>` | Alle 22 Waffen freischalten · bestimmte Waffe ausrüsten |
+| `waffen` · `waffe <id>` | Alle 28 Waffen freischalten · bestimmte Waffe ausrüsten |
 | `super <id> [stufe]` · `super voll` · `super unendlich` | Superattacke setzen · aufladen · immer geladen |
 | `welle <n>` · `spawn <typ> [n]` · `boss` · `töten` | Welle springen · Gegner erzeugen · Boss rufen · alle Gegner töten |
+| `rune <id>` · `rune weg` | Mutation auf die geführte Waffe (nur für diese Runde) · Mutationen entfernen |
+| `material [n]` · `freischalten` · `ader` · `baum` | Material geben · alles schmieden und auf Stufe 5 · Kristallader oder Sonderbaum erzeugen |
 | `upgrade <id> [n]` · `tp <x> <z>` | Bestimmtes Upgrade geben · teleportieren |
 | `schwierigkeit <id>` | Schwierigkeit mitten in der Runde wechseln (`baby`, `breadstick`, `normal`, `wolfram`, `atomic`) – lebende Gegner werden angepasst |
 
@@ -89,12 +184,31 @@ Daneben gibt es Schnellknöpfe, Schalter (Gottmodus, XP unendlich, Super unendli
 
 - Endlose Wellen: Gegner erscheinen über Portale rund um den Spieler, jede geschaffte Welle bringt eine kurze Verschnaufpause und etwas Heilung.
 - Alle 5 Wellen erscheint ein Boss mit eigener Lebensleiste, Flächenangriff, Projektilsalve und beschworenen Dienern.
-- Gegnertypen: Grunts, schnelle Runner, zähe Brutes, schießende Kultisten und Bosse.
+- Gegnertypen: Grunts, schnelle Runner, zähe Brutes, schießende Kultisten, Bosse – und zehn Spezialisten mit eigenen Kniffen (siehe unten).
 - Besiegte Gegner lassen Erfahrungskristalle (und gelegentlich Heilung) fallen – einsammeln, um aufzusteigen.
 - Bei jedem Stufenaufstieg gibt es 3 zufällige Verbesserungen (18 Upgrades in drei Seltenheitsstufen: Schaden, Reichweite, Tempo, Krit, Lebensraub, Mehrfachschuss, Durchschlag, Magnet usw.).
 - Große, frei begehbare Karte (ca. 168 m Radius) mit Steinkreis-Arena, Ruinen, Wäldern, Felsen und Bergkulisse unter Dämmerlicht.
-- **Waffen:** Nach jeder 3. Welle wählst du aus 3 neuen Waffen (bei vollem Inventar ersetzt du eine). 22 Waffen insgesamt – 12 Nahkampf (Schwert, Zwillingsdolche, Kriegshammer, Sturmspeer, Sense, Katana, Berserkeraxt, Glutklinge, Eisfang, Sturmbringer, Kettenmorgenstern, Rapier) und 10 Fernkampf (Bogen, Armbrust, Wurfbeile, Glutstab, Frostzepter, Sturmzepter, Sonnenspeer, Chakram, Totenkopfstab, Splitterstab). Jede hat eigenes Modell, Angriffsstil und Spezialangriff; Effekte wie Brennen, Frost, Betäubung, Kettenblitz, Explosionen, Zielsuche und Abpraller.
+- **Waffen:** Nach jeder 3. Welle wählst du aus 3 neuen Waffen (bei vollem Inventar ersetzt du eine). 28 Waffen insgesamt, davon 6 aus der Schmiede. Von Anfang an im Spiel: 12 Nahkampf (Schwert, Zwillingsdolche, Kriegshammer, Sturmspeer, Sense, Katana, Berserkeraxt, Glutklinge, Eisfang, Sturmbringer, Kettenmorgenstern, Rapier) und 10 Fernkampf (Bogen, Armbrust, Wurfbeile, Glutstab, Frostzepter, Sturmzepter, Sonnenspeer, Chakram, Totenkopfstab, Splitterstab). Jede hat eigenes Modell, Angriffsstil und Spezialangriff; Effekte wie Brennen, Frost, Betäubung, Kettenblitz, Explosionen, Zielsuche und Abpraller.
 - Prozedurale Audio-Synthese (WebAudio) mit geschichteten Treffersounds, Hall und Kompressor.
+
+## Die zehn Spezialisten
+
+Beim ersten Auftauchen erscheint oben rechts ein Steckbrief mit einem Tipp.
+
+| Gegner | ab Welle | Kniff |
+| --- | --- | --- |
+| 💣 Pulverzecke | 2 | Explodiert neben dir. Die Explosion trifft auch Gegner: mitten in der Horde erledigt, gibt es eine Kettenreaktion |
+| 💎 Gierschlund | 3 | Tarnt sich als Häufchen Erfahrungskristalle und schnappt zu, gibt dafür viel Erfahrung |
+| 🟢 Gallertmutter | 3 | Teilt sich beim Tod zweimal |
+| 🎯 Lichtschütze | 4 | Laser zielt, rastet weiß ein, feuert. Ausweichen oder hinter eine Säule |
+| 💰 Goldwichtel | 4 | Flieht mit seinem Schatz und verschwindet nach 14 Sekunden |
+| ⛓️ Kettenbrüder | 6 | Zwischen ihnen hängt eine glühende Kette. Stirbt einer, rast der andere |
+| 🪱 Grabwurm | 6 | Unter der Erde unverwundbar, bricht unter dir hervor, oben nimmt er mehr Schaden |
+| 🥁 Kriegstrommler | 7 | Jeder vierte Schlag macht die Horde schneller und härter |
+| 👁️ Schlundauge | 8 | Zieht dich an und frisst deine Erfahrung – beim Tod gibt es sie mit Zinsen zurück |
+| 🏮 Seelenhirte | 9 | Erweckt Gefallene als Wiedergänger |
+
+In der Cheat-Konsole: `spawn alle` oder z. B. `spawn wurm 3`.
 
 ## Technik
 
@@ -102,21 +216,41 @@ Daneben gibt es Schnellknöpfe, Schalter (Gottmodus, XP unendlich, Super unendli
 - `src/player.ts` – Spieler, Steuerung, Waffeninventar, Kombos & Spezialangriffe, Posen-Animation
 - `src/weapons.ts` – Waffenkatalog (Werte, Spezialangriffe, Modelle)
 - `src/supers.ts` – Superattacken: Auswahl, Aufladen, Inszenierung (Meteore, Blitze, Zeitstopp, Eis, Lichtstrahl, schwarzes Loch)
+- `src/forge.ts` – die 24 Mutationen, Unverträglichkeiten, Karten-Skizzen
+- `src/forgeScreen.ts` / `src/forge.css` – das Schmiede-Fenster mit eigener 3D-Werkstatt
+- `src/meta.ts` – dauerhafter Fortschritt: Material, Baupläne, Waffenstufen, Ausrüstung
+- `src/harvest.ts` – Adern und Bäume auf der Karte, Erneuerung pro Welle
+- `src/minigame.ts` – gemeinsames Gerüst der Sammel-Minispiele
+- `src/mining.ts` / `src/woodcutting.ts` – Erz abbauen, Bäume fällen
+- `src/treeModels.ts` – die drei Sonderbäume
+- `src/forgeMelee.ts` / `src/forgeRanged.ts` – was die Mutationen im Spiel tun
 - `src/difficulty.ts` – Schwierigkeitsstufen (Multiplikatoren für Gegnerleben und -schaden, gespeicherte Wahl)
 - `src/cheats.ts` – Cheat-Konsole (Tastenkombination, Befehle, Schalter, Waffenkammer)
 - `src/trail.ts` – leuchtende Schwungspur der Waffen
-- `src/enemies.ts` – Gegnertypen, KI, Boss-Angriffe
+- `src/vfx/ribbon.ts` – Leuchtbänder: Schweife, Strahlen, Ketten, Schnittspuren
+- `src/vfx/magic.ts` – Geisterklingen, Runenkreise, Lichtsäulen, Strudel, Blutsichel
+- `src/enemies.ts` – Gegnertypen, Werte, Grund-KI, Boss-Angriffe, Wellenmix
+- `src/enemyAI.ts` – Verhalten und Steckbriefe der zehn Spezialisten
 - `src/models.ts` – Modell-Baukasten: verschmolzene Körperteil-Geometrien, Figuren-Material mit Rauheit/Metall/Leuchten pro Vertex und Randlicht
 - `src/enemyModels.ts` – Gegnermodelle (Ghul, Imp, Stein-Oger, Kultist, Dämonenfürst), geteilt zwischen allen Gegnern
+- `src/enemyModelsNew.ts` – Modelle der Spezialisten, inklusive durchsichtigem Gallert-Material
 - `src/projectiles.ts` / `src/pickups.ts` – Pfeile, Gegnerprojektile, XP- & Heil-Orbs
-- `src/world.ts` – Terrain-Shader, Himmel mit Wolken/Sternen, Bäume, Felsen, Gebirgsring, Kollisionen
+- `src/world.ts` – Terrain-Shader, Bäume, Felsen, Säulen, Feuerschalen, Gebirgsring, Kollisionen
+- `src/arenaFloor.ts` / `src/scenery.ts` – Arenaboden (Steinplatten, Runen), Himmel mit Polarlicht, Flammen, Banner
+- `src/footing.ts` – goldener Standring unter dem Spieler
 - `src/grass.ts` – GPU-Gras (~78 000 Halme) mit Wind und Spieler-Verdrängung
 - `src/ambient.ts` – Staub, Pollen und Glühwürmchen
 - `src/fog.ts` – Höhennebel mit Sonnen-Streulicht (ersetzt den Standardnebel)
 - `src/postfx.ts` – Bloom, Farbkorrektur, Vignette, Filmkorn, Druckwellen-Verzerrung, Radialunschärfe, Zeitlupen-Tönung
-- `src/time.ts` – Hit-Stop und Zeitlupe
+- `src/time.ts` – Zeitlupe
 - `src/camera.ts` – Kamerawackeln, Kamerastoß und Zoom-Impuls
 - `src/effects.ts` / `src/vfx/` – Treffer- und Explosionseffekte: Partikel, Schnittbögen, Druckwellen, Bodenspuren, Trümmer
 - `src/upgrades.ts` – Upgrade-Katalog und Auswahl
-- `src/ui.ts` / `src/style.css` – HUD, Bildschirme, Schadenszahlen
+- `src/ui.ts` / `src/style.css` / `src/hud.css` – Bildschirme, HUD, Schadenszahlen
+- `src/icons.ts` – eingebettete Symbole (nur die benutzten)
 - `src/audio.ts` – Sound-Synthese
+
+## Nachweise
+
+- Symbole: [game-icons.net](https://game-icons.net) von Lorc, Delapouite und Mitwirkenden, Lizenz [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) (eingefärbt, Auswahl in `src/icons.ts`).
+- Schriften: [Cinzel](https://fonts.google.com/specimen/Cinzel) und [Barlow](https://fonts.google.com/specimen/Barlow), SIL Open Font License 1.1, über [Fontsource](https://fontsource.org).

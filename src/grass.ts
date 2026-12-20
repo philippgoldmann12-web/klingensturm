@@ -198,11 +198,11 @@ export class Grass {
           transformed.y += fld.r - 0.05;
 
           // Farbe: dunkler Ansatz, helle, warme Spitzen; folgt der Geländefarbe
-          vec3 baseA = vec3(0.075, 0.14, 0.045);
-          vec3 baseB = vec3(0.17, 0.29, 0.085);
-          vec3 tipA = vec3(0.22, 0.38, 0.11);
-          vec3 tipB = vec3(0.42, 0.50, 0.17);
-          vec3 dryTip = vec3(0.55, 0.47, 0.24);
+          vec3 baseA = vec3(0.018, 0.075, 0.075);
+          vec3 baseB = vec3(0.045, 0.15, 0.11);
+          vec3 tipA = vec3(0.075, 0.29, 0.24);
+          vec3 tipB = vec3(0.23, 0.45, 0.22);
+          vec3 dryTip = vec3(0.5, 0.48, 0.26);
           float v = clamp(fld.b * 1.25 - 0.1 + (aRnd - 0.5) * 0.35, 0.0, 1.0);
           vec3 tip = mix(tipA, tipB, v);
           tip = mix(tip, dryTip, clamp((fld.a - 0.55) * 2.2, 0.0, 1.0) * 0.8);

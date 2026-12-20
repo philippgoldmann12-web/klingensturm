@@ -113,10 +113,10 @@ const GradeShader = {
 
       // sanfte Farbkorrektur: etwas mehr Sättigung, kühle Schatten, warme Lichter
       float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      col = mix(vec3(l), col, 1.14);
-      col += vec3(-0.012, 0.0, 0.02) * (1.0 - smoothstep(0.0, 0.45, l));
-      col += vec3(0.02, 0.008, -0.012) * smoothstep(0.5, 1.0, l);
-      col = (col - 0.5) * 1.04 + 0.5;
+      col = mix(vec3(l), col, 1.12);
+      col += vec3(-0.008, 0.002, 0.014) * (1.0 - smoothstep(0.0, 0.45, l));
+      col += vec3(0.022, 0.008, -0.014) * smoothstep(0.5, 1.0, l);
+      col = (col - 0.5) * 1.05 + 0.505;
 
       // Zeitlupe: Welt kühlt ab, grelle Effekte behalten ihre Farbe
       if (uSlow > 0.001) {
@@ -137,7 +137,7 @@ const GradeShader = {
 
       // Vignette (beim Zielen und in Zeitlupe etwas stärker)
       float vig = smoothstep(0.85, 0.18 - uAim * 0.05 - uSlow * 0.08, length(c * vec2(1.0, 0.85)));
-      col *= mix(0.64 - uAim * 0.08 - uSlow * 0.14, 1.0, vig);
+      col *= mix(0.74 - uAim * 0.1 - uSlow * 0.16, 1.0, vig);
 
       // roter Rand bei Treffern
       col = mix(col, vec3(0.55, 0.02, 0.02), uHurt * smoothstep(0.12, 0.6, r2 * 2.2) * 0.55);
@@ -147,7 +147,7 @@ const GradeShader = {
 
       // Filmkorn
       float g = hash(vUv * uRes + fract(uTime * 7.13) * 100.0) - 0.5;
-      col += g * 0.026;
+      col += g * 0.018;
 
       gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
     }
@@ -193,7 +193,7 @@ export class PostFX {
     this.composer = new EffectComposer(renderer, rt);
     this.composer.addPass(new RenderPass(scene, camera));
 
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.34, 0.3, 1.08);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.36, 0.34, 1.05);
     this.guardBloom();
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
@@ -215,7 +215,9 @@ export class PostFX {
     m.fragmentShader = m.fragmentShader.replace(
       read,
       `${read}
-			texel.rgb = dot( texel.rgb, vec3( 1.0 ) ) < 1.0e5 ? max( texel.rgb, vec3( 0.0 ) ) : vec3( 0.0 );`,
+			texel.rgb = dot( texel.rgb, vec3( 1.0 ) ) < 1.0e5 ? max( texel.rgb, vec3( 0.0 ) ) : vec3( 0.0 );
+\t\t\t// gestapelte Effekte nicht zu weißen Flächen aufblühen lassen
+\t\t\ttexel.rgb *= min( 1.0, 2.2 / max( 1.0e-4, max( texel.r, max( texel.g, texel.b ) ) ) );`,
     );
     m.needsUpdate = true;
   }

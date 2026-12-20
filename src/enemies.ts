@@ -2,11 +2,34 @@ import * as THREE from 'three';
 import { getDifficulty } from './difficulty';
 import type { Game } from './game';
 import { clamp, damp, easeOutCubic, lerp, TAU } from './math';
+import { BEHAVIOURS, type AICtx, type Behaviour, type Steer } from './enemyAI';
 import { createEnemyModel, gibMaterials } from './enemyModels';
 import type { CharParts } from './models';
 import { heightAt, World } from './world';
 
-export type EnemyType = 'grunt' | 'runner' | 'brute' | 'shooter' | 'boss';
+export type EnemyType =
+  | 'grunt'
+  | 'runner'
+  | 'brute'
+  | 'shooter'
+  | 'boss'
+  // neue Gegner
+  | 'tick'
+  | 'mimic'
+  | 'sniper'
+  | 'slime'
+  | 'chain'
+  | 'worm'
+  | 'drummer'
+  | 'eye'
+  | 'shepherd'
+  | 'goblin'
+  | 'wraith';
+
+export interface SpawnOpts {
+  /** Generation beim Teilen (Gallertmutter) */
+  gen?: number;
+}
 
 /** Zusatzinfos zu einem Treffer (Wucht der Reaktion). */
 export interface EnemyHit {
@@ -38,7 +61,28 @@ const CONFIG: Record<EnemyType, EnemyConfig> = {
   brute: { hp: 190, speed: 2.25, damage: 24, radius: 0.95, xp: 24, attackRange: 2.6, attackCd: 1.9, windup: 0.74, height: 2.9, mass: 3, color: 0xc98a4a, ichor: 0x7a3a0c },
   shooter: { hp: 52, speed: 2.9, damage: 12, radius: 0.58, xp: 13, attackRange: 24, attackCd: 2.6, windup: 0.6, height: 2.15, mass: 0.9, color: 0x62d8ff, ichor: 0x1c6a8a },
   boss: { hp: 430, speed: 2.4, damage: 30, radius: 1.7, xp: 240, attackRange: 4.4, attackCd: 2.2, windup: 0.8, height: 5.4, mass: 9, color: 0xff5a3c, ichor: 0x7a1206 },
+  tick: { hp: 20, speed: 6.4, damage: 30, radius: 0.48, xp: 6, attackRange: 2.2, attackCd: 99, windup: 0.8, height: 0.95, mass: 0.6, color: 0xff8a1a, ichor: 0x6a3a08 },
+  mimic: { hp: 120, speed: 6.6, damage: 22, radius: 0.78, xp: 70, attackRange: 2.1, attackCd: 1.05, windup: 0.3, height: 1.25, mass: 1.6, color: 0xffd36e, ichor: 0x8a6a1a },
+  sniper: { hp: 62, speed: 2.7, damage: 34, radius: 0.55, xp: 18, attackRange: 2, attackCd: 1.6, windup: 0.5, height: 2.4, mass: 1, color: 0xff3344, ichor: 0x4a0a12 },
+  slime: { hp: 125, speed: 2.5, damage: 14, radius: 1.0, xp: 12, attackRange: 1.9, attackCd: 1.5, windup: 0.5, height: 1.5, mass: 2.2, color: 0x7dff6a, ichor: 0x3a9a2a },
+  chain: { hp: 115, speed: 2.9, damage: 15, radius: 0.64, xp: 18, attackRange: 2.1, attackCd: 1.4, windup: 0.5, height: 2.2, mass: 1.7, color: 0xff6a2a, ichor: 0x5a1a0a },
+  worm: { hp: 150, speed: 6.6, damage: 28, radius: 0.85, xp: 24, attackRange: 2.4, attackCd: 1.6, windup: 0.55, height: 2.7, mass: 2.6, color: 0xd8a070, ichor: 0x6a3a1a },
+  drummer: { hp: 160, speed: 2.3, damage: 13, radius: 0.85, xp: 26, attackRange: 2.3, attackCd: 1.8, windup: 0.6, height: 2.4, mass: 2.8, color: 0xe0582a, ichor: 0x6a1a0a },
+  eye: { hp: 135, speed: 2.1, damage: 10, radius: 0.95, xp: 30, attackRange: 2, attackCd: 99, windup: 0.5, height: 3.6, mass: 2, color: 0xb06aff, ichor: 0x3a0a5a },
+  shepherd: { hp: 115, speed: 2.5, damage: 10, radius: 0.6, xp: 28, attackRange: 2, attackCd: 99, windup: 0.5, height: 2.8, mass: 1.2, color: 0x6affd8, ichor: 0x0a4a3a },
+  goblin: { hp: 170, speed: 5.6, damage: 0, radius: 0.55, xp: 110, attackRange: 0, attackCd: 99, windup: 0.5, height: 1.4, mass: 1, color: 0xffd040, ichor: 0x8a6a1a },
+  wraith: { hp: 24, speed: 4.8, damage: 9, radius: 0.48, xp: 2, attackRange: 1.8, attackCd: 1.1, windup: 0.34, height: 1.85, mass: 0.6, color: 0x8affe8, ichor: 0x2a8a7a },
 };
+
+/** Gallertmutter: Größe, Leben und XP je Generation */
+const SLIME_GEN = [
+  { scale: 1, hp: 1, xp: 1 },
+  { scale: 0.66, hp: 0.4, xp: 0.5 },
+  { scale: 0.44, hp: 0.17, xp: 0.3 },
+];
+
+/** platzen, zerfließen oder verwehen – keine Körperteile */
+const NO_GIBS = new Set<EnemyType>(['tick', 'slime', 'wraith']);
 
 let nextId = 1;
 
@@ -47,14 +91,18 @@ let blobGeo: THREE.PlaneGeometry | null = null;
 let blobMat: THREE.MeshBasicMaterial | null = null;
 function makeBlobShadow(radius: number): THREE.Mesh {
   if (!blobGeo || !blobMat) {
-    const size = 64;
+    const size = 128;
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = size;
     const ctx = canvas.getContext('2d')!;
     const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-    g.addColorStop(0, 'rgba(0,0,0,0.75)');
-    g.addColorStop(0.5, 'rgba(0,0,0,0.4)');
-    g.addColorStop(1, 'rgba(0,0,0,0)');
+    // dunkler Kern, außen ein dünner roter Saum: Feinde erkennt man am Boden
+    g.addColorStop(0, 'rgba(2,3,10,0.72)');
+    g.addColorStop(0.46, 'rgba(2,3,10,0.42)');
+    g.addColorStop(0.7, 'rgba(90,6,16,0.22)');
+    g.addColorStop(0.83, 'rgba(255,72,62,0.5)');
+    g.addColorStop(0.9, 'rgba(255,72,62,0)');
+    g.addColorStop(1, 'rgba(255,72,62,0)');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, size, size);
     blobGeo = new THREE.PlaneGeometry(1, 1);
@@ -88,9 +136,9 @@ export class Enemy {
   readonly type: EnemyType;
   readonly pos = new THREE.Vector3();
   readonly group = new THREE.Group();
-  readonly radius: number;
-  readonly height: number;
-  readonly mass: number;
+  radius: number;
+  height: number;
+  mass: number;
   readonly cfg: EnemyConfig;
 
   maxHp: number;
@@ -103,58 +151,84 @@ export class Enemy {
   deadT = 0;
   /** wie lange die Leiche noch bleibt */
   corpseLife = 0.5;
-  private spawnT = 0;
-  private spawnK = 0;
-  private flash = 0;
-  private walkPhase = Math.random() * TAU;
-  private attackCdT = 0.5 + Math.random() * 0.8;
-  private action: 'none' | 'windup' | 'slam' | 'volley' = 'none';
-  private actionT = 0;
-  private strikeT = 0;
-  private slamCdT = 2;
-  private volleyCdT = 4;
-  private summonStage = 0;
-  private lungeT = 0;
-  private lungeCdT = 2 + Math.random() * 3;
-  private groundY = 0;
-  private kb = new THREE.Vector3();
-  private parts: CharParts;
-  private blob: THREE.Mesh;
-  private mats: THREE.MeshStandardMaterial[] = [];
-  private ownedMats: THREE.Material[] = [];
-  private stuck: THREE.Object3D[] = [];
-  private time = Math.random() * 10;
+  spawnT = 0;
+  spawnK = 0;
+  flash = 0;
+  walkPhase = Math.random() * TAU;
+  attackCdT = 0.5 + Math.random() * 0.8;
+  action: 'none' | 'windup' | 'slam' | 'volley' | 'special' = 'none';
+  actionT = 0;
+  strikeT = 0;
+  slamCdT = 2;
+  volleyCdT = 4;
+  summonStage = 0;
+  lungeT = 0;
+  lungeCdT = 2 + Math.random() * 3;
+  groundY = 0;
+  kb = new THREE.Vector3();
+  parts: CharParts;
+  blob: THREE.Mesh;
+  mats: THREE.MeshStandardMaterial[] = [];
+  ownedMats: THREE.Material[] = [];
+  stuck: THREE.Object3D[] = [];
+  time = Math.random() * 10;
 
   // Trefferreaktion
-  private flinchX = 0;
-  private flinchZ = 0;
-  private flinchVX = 0;
-  private flinchVZ = 0;
-  private squash = 0;
-  private squashV = 0;
-  private shakeT = 0;
-  private shakeAmp = 0;
-  private shakeClock = 0;
-  private staggerT = 0;
-  private airY = 0;
-  private vy = 0;
-  private airborne = false;
-  private downT = 0;
-  private corpseV = new THREE.Vector3();
-  private corpseRoll = 0;
-  private bossBoomT = 0;
+  flinchX = 0;
+  flinchZ = 0;
+  flinchVX = 0;
+  flinchVZ = 0;
+  squash = 0;
+  squashV = 0;
+  shakeT = 0;
+  shakeAmp = 0;
+  shakeClock = 0;
+  staggerT = 0;
+  airY = 0;
+  vy = 0;
+  airborne = false;
+  downT = 0;
+  corpseV = new THREE.Vector3();
+  corpseRoll = 0;
+  bossBoomT = 0;
 
   // Statuseffekte
-  private slowT = 0;
-  private slowAmt = 0;
-  private stunT = 0;
-  private burnT = 0;
-  private burnDps = 0;
-  private burnTick = 0;
+  slowT = 0;
+  slowAmt = 0;
+  stunT = 0;
+  burnT = 0;
+  burnDps = 0;
+  burnTick = 0;
 
-  constructor(scene: THREE.Scene, type: EnemyType, pos: THREE.Vector3, wave: number) {
+  // ---- neue Gegner
+  /** Teilungsgeneration (Gallertmutter) */
+  gen = 0;
+  /** unter der Erde: nicht treffbar, schiebt niemanden */
+  burrowed = false;
+  /** schlummert getarnt (Gierschlund) */
+  dormant = false;
+  /** Schwebehöhe über dem Boden */
+  hoverY = 0;
+  /** Kriegstrommel-Rausch: schneller und gepanzert */
+  buffT = 0;
+  /** Grundleuchten (Geister, Raserei) */
+  readonly baseGlow = new THREE.Color(0, 0, 0);
+  /** Schadensfaktor für eingehende Treffer (Verhalten kann ihn ändern) */
+  takenMul = 1;
+  /** Gegenstück (Kettenbrüder) */
+  partner: Enemy | null = null;
+  /** Zusatzobjekte in der Szene (Laser, Kette, Tarnung …) – werden mit entsorgt */
+  readonly extras: THREE.Object3D[] = [];
+  /** freier Speicher für das Verhalten */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  mem: any = {};
+  readonly beh: Behaviour | null;
+
+  constructor(scene: THREE.Scene, type: EnemyType, pos: THREE.Vector3, wave: number, opts: SpawnOpts = {}) {
     this.type = type;
     this.cfg = CONFIG[type];
+    this.beh = BEHAVIOURS[type] ?? null;
+    this.gen = opts.gen ?? 0;
     const hpScale = 1 + (wave - 1) * 0.17 + Math.pow(wave, 1.75) * 0.012;
     const dmgScale = 1 + (wave - 1) * 0.075;
     const spdScale = 1 + Math.min(0.42, wave * 0.017);
@@ -167,6 +241,17 @@ export class Enemy {
     this.height = this.cfg.height;
     this.mass = this.cfg.mass;
     this.xpValue = Math.round(this.cfg.xp * (1 + wave * 0.04));
+    if (type === 'slime') {
+      const g = SLIME_GEN[Math.min(2, this.gen)];
+      this.maxHp = Math.max(1, Math.round(this.maxHp * g.hp));
+      this.hp = this.maxHp;
+      this.radius *= g.scale;
+      this.height *= g.scale;
+      this.mass *= g.scale;
+      this.xpValue = Math.max(1, Math.round(this.xpValue * g.xp));
+      this.speed *= 1 + this.gen * 0.28;
+      this.group.scale.setScalar(g.scale);
+    }
     this.pos.copy(pos);
     this.groundY = heightAt(pos.x, pos.z);
     this.pos.y = this.groundY;
@@ -177,6 +262,22 @@ export class Enemy {
     this.group.add(this.blob);
     this.parts.visual.scale.setScalar(0.01);
     scene.add(this.group);
+    this.beh?.init?.(this, scene);
+  }
+
+  /** nicht treffbar (tot, eingegraben) */
+  get gone(): boolean {
+    return this.dead || this.burrowed;
+  }
+
+  /** Verschwindet ohne Kill (Flucht, Geister lösen sich auf) */
+  vanish(): void {
+    if (this.dead) return;
+    this.dead = true;
+    this.deadT = 0;
+    this.corpseLife = 0;
+    this.group.visible = false;
+    for (const x of this.extras) x.visible = false;
   }
 
   // ------------------------------------------------------------ Modelle
@@ -190,6 +291,7 @@ export class Enemy {
   /** Holt der Gegner gerade zu einem Schlag aus, der gleich trifft? (perfektes Ausweichen) */
   threatens(px: number, pz: number): boolean {
     if (this.dead) return false;
+    if (this.beh?.threatens) return this.beh.threatens(this, px, pz);
     const d = Math.hypot(px - this.pos.x, pz - this.pos.z);
     if (this.action === 'slam') return this.actionT < 0.4 && d < 7.6;
     if (this.action === 'windup' && this.type !== 'shooter') return this.actionT < 0.26 && d < this.cfg.attackRange + 1.6;
@@ -219,6 +321,7 @@ export class Enemy {
     // Statuseffekte
     if (this.slowT > 0) this.slowT -= dt;
     if (this.stunT > 0) this.stunT -= dt;
+    if (this.buffT > 0) this.buffT -= dt;
     if (this.burnT > 0) {
       this.burnT -= dt;
       this.burnTick -= dt;
@@ -232,7 +335,7 @@ export class Enemy {
     const statusSpeed = this.stunT > 0 ? 0 : this.slowT > 0 ? 1 - this.slowAmt : 1;
     this.updateTint(realDt);
 
-    this.attackCdT = Math.max(0, this.attackCdT - dt);
+    this.attackCdT = Math.max(0, this.attackCdT - dt * (this.buffT > 0 ? 1.7 : 1));
     this.slamCdT = Math.max(0, this.slamCdT - dt);
     this.volleyCdT = Math.max(0, this.volleyCdT - dt);
     this.lungeCdT = Math.max(0, this.lungeCdT - dt);
@@ -253,6 +356,22 @@ export class Enemy {
     // Ausrichtung (beim Taumeln bleibt die Blickrichtung stehen)
     if (!reeling) this.group.rotation.y = Math.atan2(nx, nz);
 
+    // Eigenes Verhalten der neuen Gegner
+    let steer: Steer | void = undefined;
+    if (this.beh?.think) {
+      CTX.px = px;
+      CTX.pz = pz;
+      CTX.dist = dist;
+      CTX.nx = nx;
+      CTX.nz = nz;
+      CTX.reeling = reeling;
+      CTX.statusSpeed = statusSpeed;
+      CTX.all = all;
+      steer = this.beh.think(this, dt, game, CTX);
+      if (this.dead) return;
+    }
+    const buff = this.buffT > 0 ? 1.45 : 1;
+
     // Boss-Sonderaktionen
     if (this.type === 'boss' && this.stunT <= 0) {
       this.updateBoss(dt, player, game, dist, nx, nz);
@@ -262,8 +381,8 @@ export class Enemy {
     }
 
     // Bewegung
-    let moveSpeed = this.speed * statusSpeed;
-    let wantMove = true;
+    let moveSpeed = this.speed * statusSpeed * buff;
+    let wantMove = !steer;
     if (this.type === 'shooter') {
       if (dist < 10) {
         wantMove = true;
@@ -290,11 +409,19 @@ export class Enemy {
       this.pos.x += nx * moveSpeed * dt;
       this.pos.z += nz * moveSpeed * dt;
     }
+    if (steer) {
+      if (!reeling && steer.speed !== 0) {
+        this.pos.x += steer.mx * steer.speed * statusSpeed * buff * dt;
+        this.pos.z += steer.mz * steer.speed * statusSpeed * buff * dt;
+      }
+      if (steer.face !== undefined && !reeling) this.group.rotation.y = steer.face;
+    }
 
     // Gegenseitige Abstoßung – weggeschleuderte Gegner reißen andere mit
     const kbSpeed = Math.hypot(this.kb.x, this.kb.z);
     for (const other of all) {
-      if (other === this || other.dead) continue;
+      if (this.burrowed || this.dormant) break;
+      if (other === this || other.dead || other.burrowed || other.dormant) continue;
       const ox = this.pos.x - other.pos.x;
       const oz = this.pos.z - other.pos.z;
       const minD = this.radius + other.radius;
@@ -323,7 +450,7 @@ export class Enemy {
     const pdz = this.pos.z - player.pos.z;
     const pMin = this.radius + player.radius * 0.8;
     const pd2 = pdx * pdx + pdz * pdz;
-    if (pd2 < pMin * pMin && pd2 > 0.0001) {
+    if (pd2 < pMin * pMin && pd2 > 0.0001 && !this.burrowed && !this.dormant) {
       const pd = Math.sqrt(pd2);
       const push = (pMin - pd) * 0.7;
       this.pos.x += (pdx / pd) * push;
@@ -345,15 +472,16 @@ export class Enemy {
       this.airY += this.vy * dt;
       if (this.airY <= 0) this.land(game);
     }
-    const hover = this.type === 'shooter' ? 0.35 + Math.sin(this.time * 2.2) * 0.12 : 0;
+    const hover = this.type === 'shooter' ? 0.35 + Math.sin(this.time * 2.2) * 0.12 : this.hoverY;
     this.pos.y = this.groundY + hover + this.airY;
 
     // Angriffe
-    if (!reeling) this.updateAttack(dt, player, game, dist);
+    if (!reeling && (!steer || steer.attack)) this.updateAttack(dt, player, game, dist);
 
     this.group.position.copy(this.pos);
-    this.blob.position.y = 0.07 - this.airY - hover;
-    this.animate(dt * Math.max(0.05, statusSpeed), dist);
+    this.blob.position.y = (0.07 - this.airY - hover) / Math.max(0.01, this.group.scale.y);
+    const adt = dt * Math.max(0.05, statusSpeed);
+    if (!this.beh?.animate?.(this, adt, dist)) this.animateBase(adt, dist);
     this.applyHitPose(dt);
   }
 
@@ -420,9 +548,14 @@ export class Enemy {
       return;
     }
     // Statusfärbung: Brennen orange flackernd, Frost/Lähmung bläulich
-    let r = 0;
-    let g = 0;
-    let b = 0;
+    let r = this.baseGlow.r;
+    let g = this.baseGlow.g;
+    let b = this.baseGlow.b;
+    if (this.buffT > 0) {
+      const f = 0.22 + Math.sin(this.time * 14) * 0.08;
+      r += f;
+      g += f * 0.42;
+    }
     if (this.burnT > 0) {
       const f = 0.13 + Math.sin(this.time * 18) * 0.05;
       r += f;
@@ -602,7 +735,7 @@ export class Enemy {
     }
   }
 
-  private animate(dt: number, dist: number): void {
+  animateBase(dt: number, dist: number): void {
     const p = this.parts;
     const t = this.time;
     const speed = this.type === 'shooter' ? 0 : this.speed;
@@ -786,7 +919,7 @@ export class Enemy {
       this.corpseLife = 1.5;
       this.bossBoomT = 0;
       for (const mat of this.mats) mat.emissive.setRGB(0.6, 0.18, 0.05);
-    } else if ((heavy || overkill) && game.effects.debris.gibRoom >= 8) {
+    } else if ((heavy || overkill) && !NO_GIBS.has(this.type) && game.effects.debris.gibRoom >= 8) {
       this.corpseLife = 0.02;
       this.spawnGibs(game, dx, dz, heavy ? 1.25 : 1);
       this.group.visible = false;
@@ -808,7 +941,9 @@ export class Enemy {
       if (p.shinL) p.shinL.rotation.x = 1.1;
       if (p.legR) p.legR.rotation.x = 0.3;
     }
+    this.beh?.onDeath?.(this, game);
     game.onEnemyKilled(this);
+    for (const x of this.extras) x.visible = false;
   }
 
   private updateCorpse(dt: number, game: Game): void {
@@ -939,6 +1074,18 @@ export class Enemy {
 
   dispose(scene: THREE.Scene): void {
     scene.remove(this.group);
+    for (const x of this.extras) {
+      scene.remove(x);
+      x.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (!mesh.isMesh || mesh.userData.shared) return;
+        mesh.geometry.dispose();
+        const m = mesh.material as THREE.Material | THREE.Material[];
+        if (Array.isArray(m)) m.forEach((mm) => mm.dispose());
+        else m.dispose();
+      });
+    }
+    this.extras.length = 0;
     this.group.traverse((o) => {
       const mesh = o as THREE.Mesh;
       if (mesh.isMesh && !mesh.userData.shared) mesh.geometry.dispose();
@@ -961,8 +1108,8 @@ export class EnemyManager {
     return n;
   }
 
-  spawn(type: EnemyType, pos: THREE.Vector3, wave: number): Enemy {
-    const enemy = new Enemy(this.scene, type, pos, wave);
+  spawn(type: EnemyType, pos: THREE.Vector3, wave: number, opts: SpawnOpts = {}): Enemy {
+    const enemy = new Enemy(this.scene, type, pos, wave, opts);
     this.list.push(enemy);
     return enemy;
   }
@@ -977,7 +1124,7 @@ export class EnemyManager {
       if (!e.dead) continue;
       corpses++;
       // nicht unbegrenzt viele Leichen
-      if (e.deadT > e.corpseLife || (corpses > 24 && e.type !== 'boss')) {
+      if (e.deadT > e.corpseLife || (corpses > 24 && e.type !== 'boss' && e.deadT > 0.05)) {
         e.dispose(this.scene);
         this.list.splice(i, 1);
       }
@@ -990,11 +1137,34 @@ export class EnemyManager {
   }
 }
 
+/** Ab welcher Welle ein neuer Gegner in den normalen Mix kommt und wie oft. */
+export const NEW_ENEMY_TABLE: { type: EnemyType; from: number; weight: number; cap: number }[] = [
+  { type: 'tick', from: 2, weight: 0.11, cap: 8 },
+  { type: 'slime', from: 3, weight: 0.07, cap: 4 },
+  { type: 'sniper', from: 4, weight: 0.05, cap: 3 },
+  { type: 'chain', from: 6, weight: 0.035, cap: 4 },
+  { type: 'worm', from: 6, weight: 0.04, cap: 3 },
+  { type: 'drummer', from: 7, weight: 0.03, cap: 2 },
+  { type: 'eye', from: 8, weight: 0.03, cap: 2 },
+  { type: 'shepherd', from: 9, weight: 0.03, cap: 2 },
+];
+
 /** Gewichtete Gegnerwahl je Welle. */
 export function pickEnemyType(wave: number): EnemyType {
-  const roll = Math.random();
+  let roll = Math.random();
+  for (const n of NEW_ENEMY_TABLE) {
+    if (wave < n.from) continue;
+    // neue Gegner werden mit der Zeit etwas häufiger
+    const w = n.weight * Math.min(1.6, 1 + (wave - n.from) * 0.05);
+    if (roll < w) return n.type;
+    roll -= w;
+  }
+  roll = Math.random();
   if (wave >= 4 && roll < 0.16) return 'brute';
   if (wave >= 3 && roll < 0.38) return 'shooter';
   if (wave >= 2 && roll < 0.62) return 'runner';
   return 'grunt';
 }
+
+/** Gemeinsamer Kontext für die Verhaltensmodule (kein Müll pro Frame) */
+const CTX: AICtx = { px: 0, pz: 0, dist: 0, nx: 0, nz: 0, reeling: false, statusSpeed: 1, all: [] };

@@ -1,11 +1,16 @@
+import { icon } from './icons';
 import * as THREE from 'three';
 import type { Rarity, Upgrade } from './upgrades';
 import { romanRank, type SuperDef, type SuperKind } from './supers';
 import { weaponById, type WeaponDef } from './weapons';
 import { clamp, formatTime } from './math';
 import { DIFFICULTIES, getDifficulty, setDifficulty, type Difficulty } from './difficulty';
+import { modById, type ForgeState, type ModId } from './forge';
+import { material, MATERIALS, type MatId } from './meta';
+import './forge.css';
+import { FIRST_SUPER_LEVEL } from './supers';
 
-type DmgKind = 'normal' | 'crit' | 'heal' | 'arrow' | 'player' | 'dot' | 'super';
+type DmgKind = 'normal' | 'crit' | 'heal' | 'arrow' | 'player' | 'dot' | 'super' | 'label';
 
 interface DmgText {
   el: HTMLDivElement;
@@ -17,14 +22,32 @@ interface DmgText {
   vx: number;
   offsetX: number;
   scale: number;
+  /** Gegner-Nummer + Art: schnelle Folgetreffer laufen in dieselbe Zahl */
+  key: string;
+  sum: number;
 }
 
 const RARITY_LABEL: Record<Rarity, string> = { common: 'Gewöhnlich', rare: 'Selten', epic: 'Episch' };
+
+/** Zeile unter dem Waffennamen: die Mutationen, sonst die Spezialfähigkeit. */
+function abilityText(mods: ModId[], fallback: string): string {
+  if (!mods.length) return fallback;
+  return mods
+    .map(modById)
+    .map((m) => `<span style="color:${hex(m.color)}">${icon(m.icon)} ${mods.length > 1 ? m.name : m.short}</span>`)
+    .join(' ');
+}
 
 export class UI {
   onStart: (() => void) | null = null;
   onResume: (() => void) | null = null;
   onRestart: (() => void) | null = null;
+  /** Schmiede im Hauptmenü öffnen */
+  onForge: (() => void) | null = null;
+  /** Vom Game-Over direkt in die Schmiede */
+  onRestartForge: (() => void) | null = null;
+  /** Runde aus der Pause heraus abbrechen */
+  onQuit: (() => void) | null = null;
   onShakeChange: ((strength: number) => void) | null = null;
   /** Stärke des Kamerawackelns (im Pausemenü einstellbar) */
   shakeStrength = 1;
@@ -40,7 +63,6 @@ export class UI {
   private enemyTxt!: HTMLDivElement;
   private timerTxt!: HTMLDivElement;
   private killsTxt!: HTMLDivElement;
-  private timeTxt!: HTMLDivElement;
   private crosshair!: HTMLDivElement;
   private swordMeter!: HTMLDivElement;
   private bowMeter!: HTMLDivElement;
@@ -64,6 +86,8 @@ export class UI {
   private diffCards!: HTMLDivElement;
   private diffFlavor!: HTMLDivElement;
   private diffFx = 0;
+  private introT = 0;
+  private introQueue: { name: string; tip: string; icon: string; color: string }[] = [];
   /** Schwierigkeit gewechselt (für Sound) */
   onDifficulty: ((d: Difficulty) => void) | null = null;
 
@@ -120,7 +144,6 @@ export class UI {
   private lastEnemies = -1;
   private lastTimer = '';
   private lastKills = -1;
-  private lastTime = '';
   private lastBossFrac = -1;
 
   private comboEl!: HTMLDivElement;
@@ -143,22 +166,15 @@ export class UI {
       <div class="dmg-layer"></div>
 
       <div class="hud">
-        <div class="top-left panel">
-          <div class="level-badge"><span class="num" id="hud-level">1</span><span class="lbl">STUFE</span></div>
-          <div class="bars">
-            <div class="bar-label"><span>Leben</span><span id="hud-hp-txt">120 / 120</span></div>
-            <div class="bar hp"><div class="fill" id="hud-hp"></div></div>
-            <div class="bar-label"><span>Erfahrung</span><span id="hud-xp-txt">0 / 22</span></div>
-            <div class="bar xp"><div class="fill" id="hud-xp"></div></div>
-          </div>
-        </div>
-
         <div class="top-center">
           <div class="wave-pill">
             <span class="wave" id="hud-wave">Welle 1</span>
             <span class="sep"></span>
-            <span class="enemies" id="hud-enemies">Gegner: <b>0</b></span>
-            <span class="timer" id="hud-timer">0:00</span>
+            <span class="stat enemies" title="Gegner übrig">${icon('ui-wave')}<span id="hud-enemies">0</span></span>
+            <span class="stat" title="Besiegt">${icon('ui-skull')}<span id="hud-kills">0</span></span>
+            <span class="stat" title="Zeit">${icon('ui-time')}<span class="timer" id="hud-timer">0:00</span></span>
+            <span class="sep"></span>
+            <span class="stat diff" id="hud-diff"></span>
           </div>
           <div class="boss-wrap panel" id="boss-wrap">
             <div class="boss-top"><span class="boss-name" id="boss-name"></span><span class="boss-hp-txt" id="boss-hp-txt"></span></div>
@@ -166,35 +182,51 @@ export class UI {
           </div>
         </div>
 
-        <div class="top-right panel">
-          <div class="stat-row"><span>Kills</span><b class="gold" id="hud-kills">0</b></div>
-          <div class="stat-row"><span>Zeit</span><b id="hud-time">0:00</b></div>
-          <div class="stat-row diff-row" id="hud-diff"></div>
-        </div>
-
-        <div class="hints">
-          <div><b>WASD</b> Bewegen &nbsp;·&nbsp; <b>Shift</b> Sprint</div>
-          <div><b>LMB</b> Nahkampf &nbsp;·&nbsp; <b>RMB</b> Fernkampf &nbsp;·&nbsp; halten = Spezial</div>
-          <div><b>1–0</b> Waffe wechseln &nbsp;·&nbsp; <b>Q</b> Superattacke</div>
-          <div><b>Esc</b> Pause &nbsp;·&nbsp; <b>M</b> Ton</div>
+        <div class="hints" id="hud-hints">
+          <span><b>WASD</b>Bewegen</span>
+          <span><b>Linksklick</b>Schlagen</span>
+          <span><b>Rechtsklick</b>Schießen</span>
+          <span><b>Halten</b>Spezialangriff</span>
+          <span><b>Shift</b>Ausweichen</span>
         </div>
 
         <div class="weapon-toast" id="weapon-toast"></div>
-        <div class="hotbar" id="hotbar"></div>
-        <div class="bottom-bar">
-          <div class="ability">
-            <div class="key" id="key-sword">LMB</div>
-            <div class="info"><div class="name" id="ab-melee-name">Klinge</div><div class="desc" id="ab-melee-desc">Klick / Halten · Wirbel</div></div>
-            <div class="meter" id="meter-sword"></div>
+        <div class="loot-hud" id="loot-hud"></div>
+        <div class="enemy-intro" id="enemy-intro"></div>
+
+        <div class="dock">
+          <div class="hotbar few" id="hotbar"></div>
+          <div class="dock-row">
+            <div class="ability">
+              <div class="aicon" id="ab-melee-icon"></div>
+              <div class="info"><div class="name" id="ab-melee-name">Klinge</div><div class="desc" id="ab-melee-desc">Klick / Halten · Wirbel</div></div>
+              <div class="key" id="key-sword">LMB</div>
+              <div class="meter" id="meter-sword"></div>
+            </div>
+            <div class="ability dash" title="Ausweichen – unverwundbar">
+              <div class="aicon">${icon('ui-dash')}</div>
+              <div class="key" id="key-dash">Shift</div>
+            </div>
+            <div class="ability bow">
+              <div class="aicon" id="ab-ranged-icon"></div>
+              <div class="info"><div class="name" id="ab-ranged-name">Bogen</div><div class="desc" id="ab-ranged-desc">Klick / Halten · Aufladen</div></div>
+              <div class="key">RMB</div>
+              <div class="meter" id="meter-bow"></div>
+            </div>
+            <div class="super-orb locked" id="super-orb">
+              <svg viewBox="0 0 100 100" class="sring"><circle class="track" cx="50" cy="50" r="44"/><circle class="fill" cx="50" cy="50" r="44"/></svg>
+              <div class="sico">${icon('ui-super')}</div>
+              <div class="skey">Q</div>
+              <div class="slbl"><b>Superattacke</b><span>ab Stufe ${FIRST_SUPER_LEVEL}</span></div>
+            </div>
           </div>
-          <div class="ability">
-            <div class="key" id="key-dash">SHIFT</div>
-            <div class="info"><div class="name">Sprint</div><div class="desc">Ausweichen · unverwundbar</div></div>
-          </div>
-          <div class="ability bow">
-            <div class="key">RMB</div>
-            <div class="info"><div class="name" id="ab-ranged-name">Bogen</div><div class="desc" id="ab-ranged-desc">Klick / Halten · Aufladen</div></div>
-            <div class="meter" id="meter-bow"></div>
+          <div class="vitals">
+            <div class="level-badge" id="hud-level" title="Stufe">1</div>
+            <div class="bars">
+              <div class="bar hp"><div class="fill" id="hud-hp"></div><span class="txt" id="hud-hp-txt">120 / 120</span></div>
+              <div class="bar xp"><div class="fill" id="hud-xp"></div></div>
+            </div>
+            <span class="xp-txt" id="hud-xp-txt">0 / 22</span>
           </div>
         </div>
 
@@ -214,12 +246,6 @@ export class UI {
         </div>
         <div class="banner" id="banner"><div class="big"></div><div class="small"></div></div>
 
-        <div class="super-orb locked" id="super-orb">
-          <svg viewBox="0 0 100 100" class="sring"><circle class="track" cx="50" cy="50" r="44"/><circle class="fill" cx="50" cy="50" r="44"/></svg>
-          <div class="sico">✦</div>
-          <div class="skey">Q</div>
-          <div class="slbl"><b>Superattacke</b><span>ab Stufe 10</span></div>
-        </div>
       </div>
 
       <div class="super-cutin" id="super-cutin"></div>
@@ -234,7 +260,10 @@ export class UI {
           <div class="diff-cards" id="diff-cards"></div>
           <div class="diff-flavor" id="diff-flavor"></div>
         </div>
-        <button class="btn" id="btn-play"><span>Spiel starten</span><small id="play-diff"></small></button>
+        <div class="menu-actions">
+          <button class="btn" id="btn-play"><span>Spiel starten</span><small id="play-diff"></small></button>
+          <button class="btn smith" id="btn-forge"><span class="row">${icon('ui-anvil')}Schmiede</span><small id="forge-sub">Taste F</small></button>
+        </div>
         <div class="controls">
           <div class="ctrl"><span class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span class="what">Bewegen</span></div>
           <div class="ctrl"><span class="keys"><kbd>Maus</kbd></span><span class="what">Umsehen &amp; Zielen</span></div>
@@ -242,10 +271,10 @@ export class UI {
           <div class="ctrl"><span class="keys"><kbd>Rechtsklick</kbd></span><span class="what">Fernkampfwaffe<i class="br"></i>Halten: aufladen</span></div>
           <div class="ctrl"><span class="keys"><kbd>Shift</kbd><kbd>Leertaste</kbd></span><span class="what">Ausweichen<i class="br"></i>im letzten Moment: Zeitlupe</span></div>
           <div class="ctrl"><span class="keys"><kbd>1</kbd><kbd>…</kbd><kbd>0</kbd></span><span class="what">Waffe wechseln</span></div>
-          <div class="ctrl"><span class="keys"><kbd>Q</kbd></span><span class="what">Superattacke<i class="br"></i>ab Stufe 10, lädt durch Kills</span></div>
+          <div class="ctrl"><span class="keys"><kbd>Q</kbd></span><span class="what">Superattacke<i class="br"></i>ab Stufe ${FIRST_SUPER_LEVEL}, lädt durch Kills</span></div>
           <div class="ctrl"><span class="keys"><kbd>Esc</kbd></span><span class="what">Pause</span></div>
         </div>
-        <div class="footnote">Überlebe endlose Wellen · Sammle Erfahrung · Wähle Upgrades<br>Alle 3 Wellen eine neue Waffe · Alle 5 Wellen wartet ein Boss</div>
+        <div class="footnote">Überlebe endlose Wellen · Sammle Erfahrung · Wähle Upgrades<br>Sammle Materialien · Baue Kristalle ab · Schmiede im Hauptmenü neue Waffen<br>Alle 3 Wellen eine neue Waffe · Alle 5 Wellen ein Boss</div>
       </div>
 
       <div class="screen hidden" id="screen-pause">
@@ -254,7 +283,10 @@ export class UI {
         <div class="ornament"><span>Die Horde wartet</span></div>
         <div class="diff-badge" id="pause-diff"></div>
         <button class="btn" id="btn-resume">Weiterspielen</button>
-        <button class="btn ghost opt" id="btn-shake"></button>
+        <div class="pause-actions">
+          <button class="btn ghost opt" id="btn-shake"></button>
+          <button class="btn ghost opt" id="btn-quit">Runde beenden</button>
+        </div>
         <div class="pause-note">Klicke, um die Maus wieder zu sperren</div>
       </div>
 
@@ -288,7 +320,11 @@ export class UI {
         <div class="dead-sub">Die Horde hat gesiegt – noch</div>
         <div class="diff-badge" id="dead-diff"></div>
         <div class="result-grid" id="dead-stats"></div>
-        <button class="btn" id="btn-restart">Nochmal versuchen</button>
+        <div class="dead-loot" id="dead-loot"></div>
+        <div class="dead-actions">
+          <button class="btn" id="btn-restart">Zum Hauptmenü</button>
+          <button class="btn smith" id="btn-dead-forge"><span class="row">${icon('ui-anvil')}In die Schmiede</span></button>
+        </div>
       </div>
     `;
 
@@ -303,7 +339,6 @@ export class UI {
     this.enemyTxt = $('hud-enemies');
     this.timerTxt = $('hud-timer');
     this.killsTxt = $('hud-kills');
-    this.timeTxt = $('hud-time');
     this.crosshair = $('crosshair');
     this.swordMeter = $('meter-sword');
     this.bowMeter = $('meter-bow');
@@ -370,6 +405,15 @@ export class UI {
     });
 
     $('btn-play').addEventListener('click', () => this.onStart?.());
+    $('btn-forge').addEventListener('click', () => this.onForge?.());
+    $('btn-dead-forge').addEventListener('click', () => {
+      if (this.canClick()) this.onRestartForge?.();
+    });
+    $('btn-quit').addEventListener('click', (e) => {
+      // nicht als "Weiterspielen" werten
+      e.stopPropagation();
+      this.onQuit?.();
+    });
     this.diffCards = $('diff-cards');
     this.diffFlavor = $('diff-flavor');
     this.buildDifficulty();
@@ -381,6 +425,7 @@ export class UI {
       else if (e.code === 'ArrowLeft' || e.code === 'KeyA') this.pickDifficulty(DIFFICULTIES[Math.max(0, idx - 1)]);
       else if (e.code === 'ArrowRight' || e.code === 'KeyD') this.pickDifficulty(DIFFICULTIES[Math.min(DIFFICULTIES.length - 1, idx + 1)]);
       else if (e.code === 'Enter' || e.code === 'NumpadEnter') this.onStart?.();
+      else if (e.code === 'KeyF') this.onForge?.();
     });
     // Klick irgendwo auf den Pause-Bildschirm setzt das Spiel fort
     this.pauseScreen.addEventListener('click', () => this.onResume?.());
@@ -415,6 +460,8 @@ export class UI {
         vx: 0,
         offsetX: 0,
         scale: 1,
+        key: '',
+        sum: 0,
       });
     }
 
@@ -542,6 +589,7 @@ export class UI {
   private buildDifficulty(): void {
     const maxHp = Math.max(...DIFFICULTIES.map((d) => d.hp));
     const maxDmg = Math.max(...DIFFICULTIES.map((d) => d.dmg));
+    const maxLoot = Math.max(...DIFFICULTIES.map((d) => d.loot));
     this.diffCards.innerHTML = '';
     DIFFICULTIES.forEach((d, i) => {
       const el = document.createElement('div');
@@ -558,6 +606,7 @@ export class UI {
         <div class="dc-stats">
           <div class="dc-stat"><span>Leben</span><div class="dc-bar"><i style="width:${(d.hp / maxHp) * 100}%"></i></div><b>${mult(d.hp)}</b></div>
           <div class="dc-stat"><span>Schaden</span><div class="dc-bar"><i style="width:${(d.dmg / maxDmg) * 100}%"></i></div><b>${mult(d.dmg)}</b></div>
+          <div class="dc-stat dc-loot" title="Schmiede-Material"><span>Beute</span><div class="dc-bar"><i style="width:${(d.loot / maxLoot) * 100}%"></i></div><b>${mult(d.loot)}</b></div>
         </div>`;
       el.addEventListener('click', (ev) => {
         ev.stopPropagation();
@@ -582,7 +631,7 @@ export class UI {
     void this.diffFlavor.offsetWidth;
     this.diffFlavor.classList.add('in');
     const play = this.root.querySelector('#play-diff') as HTMLElement;
-    play.textContent = `${d.icon} ${d.name}`;
+    play.innerHTML = `${icon(d.icon)} ${d.name}`;
     this.setDifficultyHud(d);
     if (!fx || !changed) return;
     // Auswahl-Effekt (Atomic Bomb lässt alles beben, Wolfram schlägt schwer auf …)
@@ -606,24 +655,93 @@ export class UI {
     const hud = this.root.querySelector('#hud-diff') as HTMLElement;
     hud.setAttribute('style', style);
     hud.dataset.diff = d.id;
-    hud.innerHTML = `<span>Modus</span><b>${d.icon} ${d.name}</b>`;
+    hud.innerHTML = `${icon(d.icon)}<b>${d.name}</b>`;
     for (const id of ['pause-diff', 'dead-diff']) {
       const el = this.root.querySelector(`#${id}`) as HTMLElement;
       el.setAttribute('style', style);
       el.dataset.diff = d.id;
-      el.innerHTML = `<span class="bi">${d.icon}</span><span class="bn">${d.name}</span><em>Leben ${mult(d.hp)} · Schaden ${mult(d.dmg)}</em>`;
+      el.innerHTML = `<span class="bi">${icon(d.icon)}</span><span class="bn">${d.name}</span><em>Leben ${mult(d.hp)} · Schaden ${mult(d.dmg)} · Beute ${mult(d.loot)}</em>`;
     }
+  }
+
+  /** Steckbrief, wenn ein neuer Gegner zum ersten Mal auftaucht */
+  enemyIntro(name: string, tip: string, icon: string, color: string): void {
+    this.introQueue.push({ name, tip, icon, color });
+    if (this.introQueue.length === 1) this.showNextIntro();
+  }
+
+  private showNextIntro(): void {
+    const it = this.introQueue[0];
+    if (!it) return;
+    const el = this.root.querySelector('#enemy-intro') as HTMLElement;
+    el.style.setProperty('--c', it.color);
+    el.innerHTML = `<div class="ei-icon">${icon(it.icon)}</div><div class="ei-txt"><div class="ei-new">Neuer Gegner</div><div class="ei-name">${it.name}</div><div class="ei-tip">${it.tip}</div></div>`;
+    el.classList.remove('show');
+    void el.offsetWidth;
+    el.classList.add('show');
+    window.clearTimeout(this.introT);
+    this.introT = window.setTimeout(() => {
+      el.classList.remove('show');
+      this.introT = window.setTimeout(() => {
+        this.introQueue.shift();
+        this.showNextIntro();
+      }, 450);
+    }, 5200);
   }
 
   hideStart(): void {
     this.startScreen.classList.add('hidden');
+    // ein gedrückter Knopf soll nicht per Leertaste/Enter erneut auslösen
+    (document.activeElement as HTMLElement | null)?.blur();
+  }
+
+  showStart(): void {
+    this.startScreen.classList.remove('hidden');
+  }
+
+  /** Leuchtpunkt am Schmiede-Knopf, wenn sich etwas bauen oder aufwerten lässt. */
+  setForgeHint(ready: boolean): void {
+    const btn = this.root.querySelector('#btn-forge') as HTMLElement;
+    btn.classList.toggle('ready', ready);
+    (this.root.querySelector('#forge-sub') as HTMLElement).textContent = ready ? 'Du kannst schmieden!' : 'Taste F';
+  }
+
+  /** In dieser Runde gesammelte Materialien. `bump` = gerade dazugekommen. */
+  setLoot(loot: Partial<Record<MatId, number>>, bump?: MatId): void {
+    const box = this.root.querySelector('#loot-hud') as HTMLElement;
+    for (const m of MATERIALS) {
+      const n = loot[m.id] ?? 0;
+      let el = box.querySelector<HTMLElement>(`[data-mat="${m.id}"]`);
+      if (!n) {
+        el?.remove();
+        continue;
+      }
+      if (!el) {
+        el = document.createElement('span');
+        el.dataset.mat = m.id;
+        el.style.setProperty('--mc', hex(m.color));
+        el.title = m.name;
+        el.innerHTML = `${icon(m.icon)}<b></b>`;
+        box.appendChild(el);
+      }
+      el.querySelector('b')!.textContent = String(n);
+      if (m.id === bump) {
+        el.classList.remove('bump');
+        void el.offsetWidth;
+        el.classList.add('bump');
+      }
+    }
   }
 
   showPause(visible: boolean): void {
     this.pauseScreen.classList.toggle('hidden', !visible);
   }
 
-  showGameOver(level: number, wave: number, kills: number, time: number): void {
+  showGameOver(level: number, wave: number, kills: number, time: number, loot: Partial<Record<MatId, number>>): void {
+    const got = MATERIALS.filter((m) => loot[m.id]);
+    (this.root.querySelector('#dead-loot') as HTMLElement).innerHTML = got.length
+      ? `<h3>Beute für die Schmiede</h3>${got.map((m) => `<span style="--mc:${hex(material(m.id).color)}">${icon(m.icon)}<b>${loot[m.id]}</b> ${m.name}</span>`).join('')}`
+      : '';
     this.deadStats.innerHTML = `
       <div class="result"><div class="v">${wave}</div><div class="k">Welle</div></div>
       <div class="result"><div class="v">${kills}</div><div class="k">Kills</div></div>
@@ -645,7 +763,7 @@ export class UI {
       el.className = `card ${u.rarity}`;
       el.innerHTML = `
         <div class="num">${i + 1}</div>
-        <div class="icon">${u.icon}</div>
+        <div class="icon">${icon(u.icon)}</div>
         <div class="name">${u.name}</div>
         <div class="desc">${u.desc}</div>
         <span class="tag">${RARITY_LABEL[u.rarity]} · ${stacks + 1} / ${u.max > 100 ? '∞' : u.max}</span>
@@ -682,9 +800,10 @@ export class UI {
     cards.forEach((w, i) => {
       const el = document.createElement('div');
       el.className = `card weapon-card ${w.rarity}`;
+      el.style.setProperty('--ic', hex(w.color));
       el.innerHTML = `
         <div class="num">${i + 1}</div>
-        <div class="icon">${w.icon}</div>
+        <div class="icon">${icon(w.icon)}</div>
         <div class="name">${w.name}</div>
         <div class="wcat ${w.cat}">${w.cat === 'melee' ? 'Nahkampf · Linksklick' : 'Fernkampf · Rechtsklick'}</div>
         <div class="desc">${w.desc}</div>
@@ -722,7 +841,7 @@ export class UI {
       const allowed = old.cat === w.cat || sameCat > 1;
       const el = document.createElement('div');
       el.className = `wp-slot ${old.cat}${allowed ? '' : ' locked'}`;
-      el.innerHTML = `<span class="k">${i === 9 ? 0 : i + 1}</span><span class="i">${old.icon}</span><span class="n">${old.name}</span>`;
+      el.innerHTML = `<span class="k">${i === 9 ? 0 : i + 1}</span><span class="i">${icon(old.icon)}</span><span class="n">${old.name}</span>`;
       if (allowed) {
         el.addEventListener('click', () => {
           if (this.canClick()) this.pickReplace(i);
@@ -762,11 +881,12 @@ export class UI {
       const upgrade = d.id === owned;
       const el = document.createElement('div');
       el.className = `card super-card${upgrade ? ' upgrade' : ''}`;
+      el.style.setProperty('--ic', hex(d.color));
       el.style.setProperty('--sc', hex(d.color));
       el.style.setProperty('--sc2', hex(d.color2));
       el.innerHTML = `
         <div class="num">${i + 1}</div>
-        <div class="icon">${d.icon}</div>
+        <div class="icon">${icon(d.icon)}</div>
         <div class="name">${d.name}</div>
         <div class="sutitle">„${d.title}“</div>
         <div class="desc">${d.desc}</div>
@@ -805,7 +925,7 @@ export class UI {
     if (def) {
       o.style.setProperty('--sc', hex(def.color));
       o.style.setProperty('--sc2', hex(def.color2));
-      o.querySelector('.sico')!.textContent = def.icon;
+      o.querySelector('.sico')!.innerHTML = icon(def.icon);
       o.querySelector('.slbl')!.innerHTML = `<b>${def.name} ${romanRank(rank)}</b><span>${active ? 'entfesselt!' : ready ? 'BEREIT – drücke Q' : `${charge} / ${needed} Kills`}</span>`;
     }
   }
@@ -825,7 +945,7 @@ export class UI {
       <div class="band b1"></div><div class="band b2"></div>
       <div class="speed">${'<i></i>'.repeat(14)}</div>
       <div class="txt">
-        <div class="ico">${def.icon}</div>
+        <div class="ico">${icon(def.icon)}</div>
         <div class="col"><div class="nm">${def.name}${rank > 1 ? ` <em>${romanRank(rank)}</em>` : ''}</div><div class="tt">${def.title}</div></div>
       </div>`;
     c.querySelectorAll<HTMLElement>('.speed i').forEach((el) => {
@@ -863,37 +983,49 @@ export class UI {
   }
 
   // ---------------------------------------------------------- Waffenleiste
-  setWeapons(inv: string[], meleeIdx: number, rangedIdx: number): void {
-    const sig = `${inv.join(',')}|${meleeIdx}|${rangedIdx}`;
+  setWeapons(inv: string[], meleeIdx: number, rangedIdx: number, forge: ForgeState): void {
+    const sig = `${inv.join(',')}|${meleeIdx}|${rangedIdx}|${forge.version}`;
     if (sig === this.lastWeapons) return;
     this.lastWeapons = sig;
     let html = '';
-    const slots = Math.max(10, inv.length);
+    const slots = inv.length;
     for (let i = 0; i < slots; i++) {
       const key = i < 10 ? (i === 9 ? 0 : i + 1) : '';
       if (i < inv.length) {
         const w = weaponById(inv[i]);
         const active = i === meleeIdx || i === rangedIdx;
-        html += `<div class="slot ${w.cat}${active ? ' active' : ''}" title="${w.name}"><span class="k">${key}</span><span class="i">${w.icon}</span></div>`;
+        const mods = forge.list(w.id).map(modById);
+        const pips = mods.map((m) => `<b style="--mc:${hex(m.color)}"></b>`).join('');
+        const title = mods.length ? `${w.name} · ${mods.map((m) => m.name).join(', ')}` : w.name;
+        html += `<div class="slot ${w.cat}${active ? ' active' : ''}" title="${title}"><span class="k">${key}</span><span class="i">${icon(w.icon)}</span><span class="pips">${pips}</span></div>`;
       } else {
         html += `<div class="slot empty"><span class="k">${key}</span></div>`;
       }
     }
     this.hotbar.innerHTML = html;
+    this.hotbar.classList.toggle('few', inv.length <= 2);
     if (meleeIdx >= 0 && meleeIdx < inv.length) {
       const m = weaponById(inv[meleeIdx]);
-      this.abMeleeName.textContent = `${m.icon} ${m.name}`;
-      this.abMeleeDesc.textContent = m.special;
+      this.abMeleeName.textContent = m.name;
+      this.abIcon('ab-melee-icon', m);
+      this.abMeleeDesc.innerHTML = abilityText(forge.list(m.id), m.special);
     }
     if (rangedIdx >= 0 && rangedIdx < inv.length) {
       const r = weaponById(inv[rangedIdx]);
-      this.abRangedName.textContent = `${r.icon} ${r.name}`;
-      this.abRangedDesc.textContent = r.special;
+      this.abRangedName.textContent = r.name;
+      this.abIcon('ab-ranged-icon', r);
+      this.abRangedDesc.innerHTML = abilityText(forge.list(r.id), r.special);
     }
   }
 
+  private abIcon(id: string, w: WeaponDef): void {
+    const el = this.root.querySelector(`#${id}`) as HTMLElement;
+    el.style.setProperty('--wc', hex(w.color));
+    el.innerHTML = icon(w.icon);
+  }
+
   weaponToast(w: WeaponDef, idx: number): void {
-    this.toast.innerHTML = `<span class="i">${w.icon}</span><span class="n">${w.name}</span><span class="c ${w.cat}">${idx === 9 ? 0 : idx + 1} · ${w.cat === 'melee' ? 'Nahkampf' : 'Fernkampf'}</span>`;
+    this.toast.innerHTML = `<span class="i">${icon(w.icon)}</span><span class="n">${w.name}</span><span class="c ${w.cat}">${idx === 9 ? 0 : idx + 1} · ${w.cat === 'melee' ? 'Nahkampf' : 'Fernkampf'}</span>`;
     this.toast.classList.remove('show');
     void this.toast.offsetWidth;
     this.toast.classList.add('show');
@@ -935,11 +1067,12 @@ export class UI {
   setWave(wave: number, enemies: number, intermission: number | null, time: number): void {
     if (wave !== this.lastWave) {
       this.lastWave = wave;
-      this.waveTxt.textContent = wave > 0 ? `Welle ${wave}` : 'Bereit';
+      this.waveTxt.innerHTML = wave > 0 ? `Welle <b>${wave}</b>` : 'Bereit';
     }
     if (enemies !== this.lastEnemies) {
       this.lastEnemies = enemies;
-      this.enemyTxt.innerHTML = `Gegner: <b>${enemies}</b>`;
+      this.enemyTxt.textContent = String(enemies);
+      this.root.querySelector('#hud-hints')!.classList.toggle('show', wave === 1);
     }
     const t = intermission !== null && intermission > 0 ? `Nächste in ${Math.ceil(intermission)}` : formatTime(time);
     if (t !== this.lastTimer) {
@@ -948,15 +1081,10 @@ export class UI {
     }
   }
 
-  setKills(kills: number, time: number): void {
+  setKills(kills: number): void {
     if (kills !== this.lastKills) {
       this.lastKills = kills;
       this.killsTxt.textContent = String(kills);
-    }
-    const t = formatTime(time);
-    if (t !== this.lastTime) {
-      this.lastTime = t;
-      this.timeTxt.textContent = t;
     }
   }
 
@@ -1021,7 +1149,21 @@ export class UI {
   }
 
   // ---------------------------------------------------------- Damage-Text
-  spawnDamageText(pos: THREE.Vector3, text: string, kind: DmgKind = 'normal'): void {
+  spawnDamageText(pos: THREE.Vector3, text: string, kind: DmgKind = 'normal', enemy = 0): void {
+    const value = Number(text);
+    const key = enemy && Number.isFinite(value) ? `${enemy}:${kind}` : '';
+    if (key) {
+      const old = this.dmgPool.find((d) => d.active && d.key === key && d.maxLife - d.life < 0.5);
+      if (old) {
+        old.sum += value;
+        old.el.textContent = String(old.sum);
+        old.pos.x = pos.x;
+        old.pos.z = pos.z;
+        old.life = old.maxLife;
+        old.scale = (kind === 'crit' ? 1.2 : 1) * (1 + Math.min(0.32, old.sum / 1600));
+        return;
+      }
+    }
     let slot: DmgText | null = null;
     for (let i = 0; i < this.dmgPool.length; i++) {
       const idx = (this.dmgCursor + i) % this.dmgPool.length;
@@ -1036,13 +1178,15 @@ export class UI {
       this.dmgCursor = (this.dmgCursor + 1) % this.dmgPool.length;
     }
     slot.active = true;
+    slot.key = key;
+    slot.sum = key ? value : 0;
     slot.pos.copy(pos);
     slot.maxLife = kind === 'crit' ? 0.95 : kind === 'player' ? 0.9 : 0.72;
     slot.life = slot.maxLife;
     slot.vy = kind === 'crit' ? 3.4 : 2.6;
     slot.vx = (Math.random() - 0.5) * 90;
     slot.offsetX = (Math.random() - 0.5) * 36;
-    slot.scale = kind === 'crit' ? 1.35 : kind === 'player' ? 1.2 : 1;
+    slot.scale = kind === 'crit' ? 1.2 : kind === 'player' ? 1.15 : 1;
     slot.el.textContent = text;
     slot.el.className = `dmg${kind === 'normal' ? '' : ' ' + kind}`;
     slot.el.style.display = 'block';
@@ -1124,11 +1268,11 @@ function mult(v: number): string {
 function difficultyEmblem(d: Difficulty): string {
   switch (d.id) {
     case 'baby':
-      return `<div class="em em-baby"><span class="face">😭</span><i class="tear l"></i><i class="tear r"></i><i class="tear l t2"></i><i class="tear r t2"></i></div>`;
+      return `<div class="em em-baby"><span class="face">${icon('d-baby')}</span><i class="tear l"></i><i class="tear r"></i><i class="tear l t2"></i><i class="tear r t2"></i></div>`;
     case 'breadstick':
-      return `<div class="em em-bread"><span class="loaf">🥖</span>${Array.from({ length: 6 }, (_, i) => `<i class="crumb" style="--i:${i}"></i>`).join('')}</div>`;
+      return `<div class="em em-bread"><span class="loaf">${icon('d-breadstick')}</span>${Array.from({ length: 6 }, (_, i) => `<i class="crumb" style="--i:${i}"></i>`).join('')}</div>`;
     case 'normal':
-      return `<div class="em em-normal"><span class="swords">⚔️</span><i class="gleam"></i></div>`;
+      return `<div class="em em-normal"><span class="swords">${icon('d-normal')}</span><i class="gleam"></i></div>`;
     case 'wolfram':
       return `<div class="em em-wolfram"><div class="tile"><small>74</small><b>W</b><em>183,84</em></div></div>`;
     case 'atomic':

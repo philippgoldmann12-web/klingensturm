@@ -1245,9 +1245,11 @@
   background: var(--teal);
 }
 
-.mine-bonus .mb-yield b,
+.mine-bonus .mb-yield b {
+  color: var(--teal);
+}
 
-/* Erzabbau unter Gefahr: die Arena bleibt am Rand sichtbar, dazu Leben und Warnung */
+/* Abbau unter Gefahr: die Arena bleibt am Rand sichtbar, dazu Leben und Warnung */
 .mine-danger .md-panel {
   position: absolute;
   left: 18px;

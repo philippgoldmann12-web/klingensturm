@@ -32,6 +32,8 @@ interface Debris {
 
 /** Sekunden zwischen Fund und Rückkehr ins Spiel */
 const CLOSE_AFTER = 0.55;
+/** so weit entfernte Gegner werden gemeldet */
+const THREAT_RANGE = 14;
 
 export const factor = (n: number) => `×${n.toFixed(1).replace('.', ',')}`;
 
@@ -59,6 +61,10 @@ export abstract class Minigame {
   private away = false;
   /** Läuft draußen die Welt weiter, während man arbeitet? */
   readonly risky: boolean = false;
+  /** Tempo der Welt, solange gearbeitet wird (nur bei riskanter Arbeit) */
+  readonly worldSpeed: number = 0;
+  private danger: HTMLElement | null = null;
+  private lastHp = 0;
   /** Zulage auf den Ertrag für riskante Arbeit */
   protected readonly bonus: number = 1;
   private debris: Debris[] = [];
@@ -185,7 +191,62 @@ export abstract class Minigame {
     this.stage.position.set(0, 0, 0);
     this.clearDebris();
     this.resize();
+    this.lastHp = this.game.player.hp;
+    this.danger?.classList.remove('hidden', 'close');
     this.start(def.color);
+  }
+
+  /**
+   * Draußen wird weitergekämpft: Lebensbalken, Warnung und Treffer-Blitz, und
+   * die Bühne wird am Rand durchsichtig, damit man die Horde kommen sieht.
+   */
+  protected addDanger(): void {
+    this.danger = document.createElement('div');
+    this.danger.className = 'mine-danger';
+    this.danger.innerHTML = `<div class="md-hurt"></div><div class="md-panel"><div class="md-hp"><i></i><b></b></div><div class="md-threat"></div></div>`;
+    this.overlay.prepend(this.danger);
+    // in der Mitte dunkel, am Rand durchsichtig
+    // (sichtbar ist von der Fläche nur etwa das innere Drittel)
+    this.backdrop.material.map?.dispose();
+    this.backdrop.material.map = backdropTexture([
+      [0, 'rgba(22,16,30,0.9)'],
+      [0.13, 'rgba(14,11,20,0.8)'],
+      [0.32, 'rgba(6,6,12,0.3)'],
+      [1, 'rgba(3,3,7,0.3)'],
+    ]);
+  }
+
+  private watch(): void {
+    const danger = this.danger;
+    if (!danger) return;
+    const { player, enemies } = this.game;
+    danger.classList.toggle('hidden', this.revealT >= 0);
+    const max = player.stats.maxHp;
+    (danger.querySelector('.md-hp i') as HTMLElement).style.transform = `scaleX(${clamp(player.hp / max, 0, 1).toFixed(3)})`;
+    danger.querySelector('.md-hp b')!.textContent = `${Math.ceil(player.hp)} / ${Math.round(max)}`;
+    if (player.hp < this.lastHp - 0.5) {
+      const hurt = danger.querySelector('.md-hurt') as HTMLElement;
+      hurt.classList.remove('go');
+      void hurt.offsetWidth;
+      hurt.classList.add('go');
+      this.shake = Math.max(this.shake, 0.3);
+    }
+    this.lastHp = player.hp;
+
+    let count = 0;
+    let nearest = Infinity;
+    for (const e of enemies.list) {
+      if (e.gone || e.dormant) continue;
+      const d = Math.hypot(e.pos.x - player.pos.x, e.pos.z - player.pos.z) - e.radius;
+      if (d > THREAT_RANGE) continue;
+      count++;
+      if (d < nearest) nearest = d;
+    }
+    const el = danger.querySelector('.md-threat') as HTMLElement;
+    const text = count ? `${count} Gegner nah · nächster ${Math.max(0, Math.round(nearest))} m` : 'Noch ist die Luft rein';
+    if (el.textContent !== text) el.textContent = text;
+    el.classList.toggle('near', count > 0);
+    danger.classList.toggle('close', nearest < 4);
   }
 
   /** Solange gearbeitet wird, läuft draußen die Welt (nur bei riskanter Arbeit) */
@@ -271,6 +332,7 @@ export abstract class Minigame {
     if (!this.isOpen || this.away) return;
     this.time += dt;
     this.resize();
+    this.watch();
     this.frame(dt);
 
     if (this.revealT >= 0) {

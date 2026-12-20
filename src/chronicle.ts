@@ -1,3 +1,4 @@
+import { sandbox } from './sandbox';
 import { getDifficulty } from './difficulty';
 import type { Enemy } from './enemies';
 import type { Game } from './game';
@@ -427,6 +428,7 @@ export class Chronicle {
   flush(): void {
     window.clearTimeout(this.saveT);
     this.saveT = 0;
+    if (sandbox.on) return;
     try {
       window.localStorage.setItem(KEY, JSON.stringify(this.data));
     } catch {
@@ -585,6 +587,7 @@ export class Chronicle {
   }
 
   private checkAll(game: Game): void {
+    if (sandbox.on) return;
     let changed = false;
     for (const a of ACHIEVEMENTS) {
       if (this.isUnlocked(a.id)) continue;

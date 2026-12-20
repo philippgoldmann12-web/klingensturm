@@ -101,9 +101,9 @@ export class Harvest {
   }
 
   /** Einzelnes Vorkommen (Cheat-Konsole). */
-  spawnOne(wood: boolean): boolean {
+  spawnOne(wood: boolean, angle = Math.random() * TAU): boolean {
     if (this.nodes.length >= MAX_NODES) return false;
-    this.add(wood ? this.nextWood() : this.nextOre(), this.findSpot(Math.random() * TAU, 9, 8), 0);
+    this.add(wood ? this.nextWood() : this.nextOre(), this.findSpot(angle, 9, 8), 0);
     return true;
   }
 
@@ -335,7 +335,7 @@ export class Harvest {
 
   // ============================================================ Minispiele
   /** Öffnet das passende Spiel für das Vorkommen in Reichweite. `done(true)` = per Esc abgebrochen. */
-  open(done: (aborted: boolean) => void): boolean {
+  open(done: (aborted: boolean, finished: boolean, wood: boolean) => void): boolean {
     const node = this.near;
     if (!node) return false;
     const game = this.game;
@@ -350,7 +350,7 @@ export class Harvest {
         game.effects.burst(new THREE.Vector3(node.pos.x, node.pos.y + 1.4, node.pos.z), material(node.kind).color, 40, 9, { up: 1, life: 0.8, size: 0.18, gravity: 6 });
         this.retire(node);
       }
-      done(aborted);
+      done(aborted, finished, isWood(node.kind));
     });
     return true;
   }
@@ -358,6 +358,11 @@ export class Harvest {
   /** Läuft die Welt trotz offenem Minispiel weiter? */
   get worldRuns(): boolean {
     return !!this.active?.worldRuns;
+  }
+
+  /** …und mit welchem Tempo */
+  get worldSpeed(): number {
+    return this.active?.worldSpeed ?? 0;
   }
 
   update(dt: number): void {

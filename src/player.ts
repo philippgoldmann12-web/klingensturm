@@ -2302,6 +2302,11 @@ export class Player {
     this.bowCharge = 0;
   }
 
+  /** Läuft gerade ein Spezialangriff der Nahkampfwaffe? */
+  get heavyActive(): boolean {
+    return !!this.atk?.heavy;
+  }
+
   // ---- Schaden / Heilung / XP
   takeDamage(amount: number, game: Game, attacker?: Enemy): void {
     if (this.dead || this.invuln > 0 || this.dashT > 0 || this.god) return;
@@ -2318,6 +2323,8 @@ export class Player {
     this.invuln = 0.7;
     this.hurtFlash = 0.18;
     game.onPlayerHurt(dmg, attacker);
+    // im Tutorial stirbt niemand
+    if (game.tutorial) this.hp = Math.max(1, this.hp);
     if (this.hp <= 0) {
       this.hp = 0;
       this.dead = true;
@@ -2331,6 +2338,7 @@ export class Player {
     if (this.dead || this.dashT > 0 || this.god) return;
     const dmg = amount * (1 - this.stats.damageReduction);
     this.hp -= dmg;
+    if (game.tutorial) this.hp = Math.max(1, this.hp);
     this.hurtFlash = 0.18;
     game.ui.flashHit();
     game.postfx.pulseHurt(0.35);

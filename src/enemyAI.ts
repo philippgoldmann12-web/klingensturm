@@ -152,6 +152,8 @@ function tickBoom(e: Enemy, game: Game, byDeath: boolean): void {
   const pd = Math.hypot(game.player.pos.x - p.x, game.player.pos.z - p.z);
   game.shake(clamp(0.7 - pd * 0.03, 0.15, 0.7));
   if (pd < TICK_R + 0.3) game.player.takeDamage(e.damage * (byDeath ? 0.55 : 1), game, e);
+  // wer selbst zündet, lässt den Boden brennen
+  if (!byDeath) game.bosses.hazards.pool({ x: p.x, z: p.z, r: 2.4, life: 3.5, damage: e.damage * 0.3, color: 0xff7a1a, owner: null });
   // Kettenreaktion: trifft alle anderen Gegner im Umkreis
   const hit: Enemy[] = [];
   for (const o of game.enemies.list) {
@@ -468,6 +470,13 @@ const sniper: Behaviour = {
       if (m.t <= SNIPE_LOCK) {
         m.phase = 'lock';
         game.audio.laserLock();
+        // ab Welle 5 sperren zwei Seitenstrahlen den Ausweg
+        if (game.wave >= 5) {
+          const yaw = Math.atan2(aim.x - eye.x, aim.z - eye.z);
+          for (const side of [-0.24, 0.24]) {
+            game.bosses.hazards.line({ owner: e, x: e.pos.x, z: e.pos.z, yaw: yaw + side, length: 30, width: 1, delay: SNIPE_LOCK, color: 0xff3a4a, damage: e.damage * 0.7 });
+          }
+        }
       }
       return STOP(false, Math.atan2(aim.x - eye.x, aim.z - eye.z));
     }
@@ -534,6 +543,12 @@ const slime: Behaviour = {
     const k = jumping ? Math.sin((ph / 0.5) * Math.PI) : 0;
     e.hoverY = k * (0.75 - e.gen * 0.15);
     m.squish = jumping ? -k * 0.18 : Math.sin(((ph - 0.5) / 0.5) * Math.PI) * 0.16;
+    // jeder dritte Aufprall hinterlässt eine ätzende Lache
+    if (e.gen === 0 && m.wasJumping && !jumping) {
+      m.lands = (m.lands ?? 0) + 1;
+      if (m.lands % 3 === 0) _game.bosses.hazards.pool({ x: e.pos.x, z: e.pos.z, r: 1.9, life: 4, damage: e.damage * 0.6, color: 0x5ae04a, owner: null });
+    }
+    m.wasJumping = jumping;
     const close = c.dist < e.cfg.attackRange * e.group.scale.x + 0.6;
     if (close) return STOP(true);
     return steer(c.nx, c.nz, jumping ? e.speed * 2.1 : 0, true);
@@ -779,6 +794,12 @@ const worm: Behaviour = {
       if (m.t >= 0.3) {
         m.state = 'up';
         m.t = 0;
+        // schleudert beim Auftauchen Gestein in alle Richtungen
+        _b.set(e.pos.x, game.player.pos.y + 1.1, e.pos.z);
+        for (let i = 0; i < 10; i++) {
+          const a = (i / 10) * TAU;
+          game.spawnEnemyProjectile(_b, _c.set(Math.sin(a), 0, Math.cos(a)), e.damage * 0.55, 10, 0xd8a070, 0.26);
+        }
       }
       return STOP();
     }
@@ -861,6 +882,11 @@ const drummer: Behaviour = {
       const vol = clamp(1.1 - c.dist / 40, 0.15, 1);
       game.audio.drum(strong, vol);
       const top = _a.set(e.pos.x, e.pos.y + 1.3, e.pos.z);
+      // jeder achte Schlag ist ein Donnerschlag: die Druckwelle trifft auch dich
+      if (m.count % 8 === 0 && c.dist < 20) {
+        game.bosses.hazards.wave({ owner: e, x: e.pos.x, z: e.pos.z, from: 1.5, to: 16, speed: 8, color: 0xff7a2a, damage: e.damage * 1.3 });
+        game.audio.bossSlam();
+      }
       if (strong) {
         game.effects.ring(e.pos, 0xff7a2a, 0.6, DRUM_R, 0.7, 0.85);
         game.effects.glint(top.x, top.y, top.z, 0xffa04a, 3, 0.25);
@@ -947,6 +973,17 @@ const eye: Behaviour = {
           game.effects.sparks(_c, _d.x, _d.y, _d.z, 0xc08aff, 2, 14, 0.15);
           if (Math.random() < 0.3) game.effects.ring(eyeP, 0x9a5aff, 4.5, 0.4, 0.35, 0.6);
         }
+      }
+      // nach dem Sog spuckt es alles wieder aus
+      if (m.vortexT <= 0) {
+        const n = game.wave >= 10 ? 18 : 12;
+        const off = Math.random() * TAU;
+        _b.set(e.pos.x, game.player.pos.y + 1.1, e.pos.z);
+        for (let i = 0; i < n; i++) {
+          const a = off + (i / n) * TAU;
+          game.spawnEnemyProjectile(_b, _c.set(Math.sin(a), 0, Math.cos(a)), e.damage * 1.3, 9, 0xc08aff, 0.24);
+        }
+        game.audio.shatter();
       }
       return STOP();
     }
@@ -1046,6 +1083,11 @@ const shepherd: Behaviour = {
         m.sites = sites;
         m.castT = 1.3;
         game.audio.chant();
+        // Gräberkreis: drinnen oder ganz draußen ist man sicher
+        if (c.dist < 26) {
+          const p = game.player.pos;
+          game.bosses.hazards.circle({ owner: e, x: p.x, z: p.z, r: 7, inner: 3, delay: 1.5, color: 0x3affc0, damage: e.damage * 2 });
+        }
         for (const s of sites) game.effects.decals.add('rune', s.x, s.z, 2, { color: 0x6affd8, glow: true, boost: 2.2, life: 1.6, spin: 2, fadeIn: 0.2, grow: true });
       }
     }

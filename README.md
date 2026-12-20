@@ -163,7 +163,7 @@ Adern und Bäume bringen pro Welle zusätzlich 10 % mehr, Gegner 5 % mehr.
 
 ### Adern und Sonderbäume
 
-Mit **jeder Welle** verschwindet, was noch auf der Karte steht, und neue Vorkommen tauchen rund um dich auf: zu Beginn vier bis sieben, später bis zu zwölf, je zur Hälfte Kristalladern und Sonderbäume. Lichtsäulen und Pfeile am Bildrand zeigen dir den Weg. Mit `E` startet das passende Minispiel.
+Mit **jeder Welle** verschwindet, was noch auf der Karte steht, und neue Vorkommen tauchen rund um dich auf: zu Beginn vier bis sieben, später bis zu zwölf, je zur Hälfte Kristalladern und Sonderbäume. Lichtsäulen und Pfeile am Bildrand zeigen dir den Weg. Mit `E` startet das passende Minispiel. Ist es geschafft, geht es sofort weiter, und eine kleine Meldung am Rand nennt die Beute.
 
 - **Kristallader:** Du schlägst die Erzbrocken mit der Spitzhacke ab. Treffer auf den leuchtenden Ring zählen dreifach. Dabei **läuft die Horde mit halbem Tempo weiter** und kann dich treffen (`Esc` bricht ab), dafür bringt die Ader **doppelt so viel**.
 - **Sonderbaum:** Du fällst ihn im Takt: Klick oder Leertaste, wenn der schrumpfende Ring den Zielring trifft. Erst die eine Seite, dann die andere – dann kippt der Stamm. Beim Holzfällen wartet das Spiel.
@@ -238,6 +238,20 @@ Daneben gibt es Schnellknöpfe, Schalter (Gottmodus, XP unendlich, Super unendli
 - Große, frei begehbare Karte (ca. 168 m Radius) mit Steinkreis-Arena, Ruinen, Wäldern, Felsen und Bergkulisse unter Dämmerlicht.
 - **Waffen:** Nach jeder 3. Welle wählst du aus 3 neuen Waffen (bei vollem Inventar ersetzt du eine). 36 Waffen insgesamt, ein Teil davon aus der Schmiede. Von Anfang an im Spiel: 12 Nahkampf (Schwert, Zwillingsdolche, Kriegshammer, Sturmspeer, Sense, Katana, Berserkeraxt, Glutklinge, Eisfang, Sturmbringer, Kettenmorgenstern, Rapier) und 10 Fernkampf (Bogen, Armbrust, Wurfbeile, Glutstab, Frostzepter, Sturmzepter, Sonnenspeer, Chakram, Totenkopfstab, Splitterstab). Dazu kommen Blutkrallen, Pulverhorn, Totenglocke, Gezeitenzacke, Sonnenfächer, Spiegelharfe, Dornenkeim und Sternbohrer. Jede hat eigenes Modell, Angriffsstil und Spezialangriff; Effekte wie Brennen, Frost, Betäubung, Kettenblitz, Explosionen, Zielsuche und Abpraller.
 - Prozedurale Audio-Synthese (WebAudio) mit geschichteten Treffersounds, Hall und Kompressor.
+
+## Angriffsmuster
+
+Jeder Sonderangriff kündigt sich mit einer Warnfläche oder einem Leuchten an. Schwere Treffer brechen Ghule, Imps und Kultisten dabei ab.
+
+| Gegner | Angriffe |
+| --- | --- |
+| Ghul | Sprung dorthin, wo du hinläufst |
+| Imp | Doppelstich: rast durch dich hindurch und zurück |
+| Stein-Oger | Beben mit Druckwelle, Felswurf, Ansturm (in einen Fels gelockt ist er betäubt) |
+| Kultist | Geschossfächer, Runenregen, Blinzelsprung mit brennender Lache |
+| Dämonenfürst | Zwei versetzte Salven, häufigerer Stampfer |
+
+Auch die Spezialisten haben dazugelernt: Seitenstrahlen beim Lichtschützen, Donnerschlag beim Kriegstrommler, Geschosskranz beim Schlundauge und beim Grabwurm, Gräberkreis beim Seelenhirten, Lachen bei Gallertmutter und Pulverzecke.
 
 ## Die zehn Spezialisten
 

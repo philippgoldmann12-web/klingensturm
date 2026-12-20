@@ -743,6 +743,23 @@ export class UI {
     (this.root.querySelector('#hero-sub') as HTMLElement).textContent = `${name} · Taste H`;
   }
 
+  /** Kleine Meldung am Rand: was die Ader oder der Baum gebracht hat. */
+  lootToast(id: MatId, n: number): void {
+    let stack = document.getElementById('loot-toasts');
+    if (!stack) {
+      stack = document.createElement('div');
+      stack.id = 'loot-toasts';
+      document.body.appendChild(stack);
+    }
+    const def = material(id);
+    const el = document.createElement('div');
+    el.className = 'loot-toast';
+    el.style.setProperty('--mc', hex(def.color));
+    el.innerHTML = `${icon(def.icon)}<b>+${n}</b><span>${def.name}</span>`;
+    stack.appendChild(el);
+    window.setTimeout(() => el.remove(), 3200);
+  }
+
   /** In dieser Runde gesammelte Materialien. `bump` = gerade dazugekommen. */
   setLoot(loot: Partial<Record<MatId, number>>, bump?: MatId): void {
     const box = this.root.querySelector('#loot-hud') as HTMLElement;

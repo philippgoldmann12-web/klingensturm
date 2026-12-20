@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import type { Game } from './game';
-import { icon } from './icons';
 import { material, type NodeId } from './meta';
 import { TAU, clamp } from './math';
 import { makeGlowTexture } from './textures';
@@ -31,6 +30,9 @@ interface Debris {
   floor: number;
 }
 
+/** Sekunden zwischen Fund und Rückkehr ins Spiel */
+const CLOSE_AFTER = 0.55;
+
 export const factor = (n: number) => `×${n.toFixed(1).replace('.', ',')}`;
 
 export abstract class Minigame {
@@ -50,8 +52,6 @@ export abstract class Minigame {
   /** Sekunden seit der Beute; < 0 = noch am Arbeiten */
   protected revealT = -1;
   protected kind: NodeId = 'glut';
-  private shown = false;
-  private shownFor = 0;
   private scale = 1;
   /** Die Arbeit ist entschieden – Abbrechen geht nicht mehr */
   private committed = false;
@@ -81,12 +81,6 @@ export abstract class Minigame {
       <div class="mine-hint">${opts.hint}</div>
       <div class="mine-floats"></div>
       <div class="mine-flash"></div>
-      <div class="mine-result hidden">
-        <div class="mr-icon"></div>
-        <div class="mr-amount"></div>
-        <div class="mr-lines"></div>
-        <button class="btn mine-done" type="button">Weiter</button>
-      </div>
       <button class="mine-abort" type="button">Abbrechen <kbd>Esc</kbd></button>
     `;
     document.body.appendChild(this.overlay);
@@ -99,7 +93,6 @@ export abstract class Minigame {
       if (this.isOpen && this.revealT < 0) this.press();
     });
     this.overlay.addEventListener('contextmenu', (e) => e.preventDefault());
-    this.q('.mine-done').addEventListener('click', () => this.close(false));
     this.q('.mine-abort').addEventListener('click', () => this.close(false));
     window.addEventListener('keydown', (e) => {
       if (!this.isOpen || game.state !== 'mining' || e.repeat) return;
@@ -107,13 +100,11 @@ export abstract class Minigame {
       if (e.code === 'Escape') {
         // das Spiel darf dasselbe Esc nicht noch als „Pause“ verstehen
         e.stopImmediatePropagation();
-        if (!this.committed || this.revealT >= 0) this.close(true);
+        if (!this.committed) this.close(true);
       } else if (e.code === 'Enter' || e.code === 'Space' || e.code === 'KeyE') {
         e.preventDefault();
         e.stopImmediatePropagation();
-        // kurze Sperre, damit der letzte Schlag nicht gleich die Beutekarte wegklickt
-        if (this.shownFor > 0.35) this.close(false);
-        else if (this.revealT < 0 && e.code === 'Space') this.press();
+        if (this.revealT < 0 && e.code === 'Space') this.press();
       }
     });
 
@@ -173,8 +164,6 @@ export abstract class Minigame {
     this.scale = scale;
     this.done = done;
     this.revealT = -1;
-    this.shown = false;
-    this.shownFor = 0;
     this.committed = false;
     this.away = false;
     this.shake = 0;
@@ -183,7 +172,6 @@ export abstract class Minigame {
     this.overlay.classList.remove('hidden');
     this.overlay.classList.toggle('risky', this.risky);
     this.q('.mine-title').textContent = def.name;
-    this.q('.mine-result').classList.add('hidden');
     this.q('.mine-abort').classList.remove('hidden');
     this.q('.mine-hint').classList.remove('hidden');
     this.q('.mine-floats').innerHTML = '';
@@ -220,7 +208,7 @@ export abstract class Minigame {
     this.q('.mine-abort').classList.add('hidden');
   }
 
-  /** Die Arbeit ist getan: Beute gutschreiben und Karte zeigen. */
+  /** Die Arbeit ist getan: Beute gutschreiben, kurz zeigen und zurück in den Kampf. */
   protected finish(lines: RewardLine[]): void {
     if (this.revealT >= 0) return;
     this.revealT = 0;
@@ -238,13 +226,7 @@ export abstract class Minigame {
     const scale = this.scale * this.bonus;
     const n = Math.max(1, Math.round(base * scale), Math.round(sure * scale) + (base > sure ? 1 : 0));
     this.game.collectMaterial(this.kind, n);
-    const def = material(this.kind);
-    this.q('.mr-icon').innerHTML = icon(def.icon);
-    this.q('.mr-amount').innerHTML = `+${n} <span>${def.name}</span>`;
-    this.q('.mr-lines').innerHTML =
-      lines.map((l) => `<span class="${l.won ? '' : 'lost'}">${l.label} <b>+${l.won ? l.n : 0}</b></span>`).join('') +
-      `<span class="mr-scale" title="Welle und Schwierigkeit">Ertrag <b>${factor(this.scale)}</b></span>` +
-      (this.bonus > 1 ? `<span class="mr-scale" title="Die Horde läuft beim Abbauen weiter">Gefahrenzulage <b>${factor(this.bonus)}</b></span>` : '');
+    this.game.ui.lootToast(this.kind, n);
   }
 
   protected yieldChip(): string {
@@ -298,11 +280,6 @@ export abstract class Minigame {
       this.rays.children.forEach((r, i) => {
         ((r as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity = k * (0.24 + Math.sin(this.time * 4 + i * 1.7) * 0.12);
       });
-      if (!this.shown && this.revealT > 0.75) {
-        this.shown = true;
-        this.q('.mine-result').classList.remove('hidden');
-      }
-      if (this.shown) this.shownFor += dt;
     }
 
     for (let i = this.debris.length - 1; i >= 0; i--) {
@@ -336,6 +313,9 @@ export abstract class Minigame {
     this.shake = Math.max(0, this.shake - dt * 1.1);
     this.stage.position.set((Math.random() - 0.5) * this.shake * 0.5, (Math.random() - 0.5) * this.shake * 0.5, 0);
     this.stage.updateMatrixWorld(true);
+
+    // der Fund blitzt kurz auf, dann geht es von selbst weiter
+    if (this.revealT >= CLOSE_AFTER) this.close(false);
   }
 
   /** Über dem eingefrorenen Spielbild zeichnen. */

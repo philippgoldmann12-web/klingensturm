@@ -1,3 +1,24 @@
+/** Was der Spieler pro Bild an Eingaben liest */
+export type Controls = Pick<
+  Input,
+  'down' | 'pressed' | 'left' | 'right' | 'leftPressed' | 'leftReleased' | 'rightPressed' | 'rightReleased' | 'mouseDX' | 'mouseDY' | 'wheel'
+>;
+
+/** Nichts gedrückt: die Welt läuft weiter, aber die Hände sind beschäftigt (Erzabbau). */
+export const IDLE_CONTROLS: Readonly<Controls> = {
+  down: () => false,
+  pressed: () => false,
+  left: false,
+  right: false,
+  leftPressed: false,
+  leftReleased: false,
+  rightPressed: false,
+  rightReleased: false,
+  mouseDX: 0,
+  mouseDY: 0,
+  wheel: 0,
+};
+
 /** Sammelt Tastatur-, Maus- und Pointer-Lock-Zustand. "pressed"/"released" gelten genau einen Frame. */
 export class Input {
   private keys = new Set<string>();

@@ -5,7 +5,7 @@ import type { Game } from './game';
 import { buildHeroLook, KNIGHT_RIM, type HeroLook, type LookState } from './heroLooks';
 import type { HeroId } from './heroes';
 import type { HitKind } from './effects';
-import type { Input } from './input';
+import type { Controls } from './input';
 import { angleDelta, clamp, damp, dampAngle, easeOutCubic, lerp } from './math';
 import {
   box,
@@ -726,7 +726,7 @@ export class Player {
   }
 
   // -------------------------------------------------------------- Logik
-  update(dt: number, input: Input, game: Game): void {
+  update(dt: number, input: Controls, game: Game): void {
     this.time += dt;
     if (this.hurtFlash > 0) {
       this.hurtFlash -= dt;
@@ -1102,7 +1102,7 @@ export class Player {
    * Klick = sofortiger Schlag (mit Eingabepuffer). Halten lädt nach dem Schlag
    * den Spezialangriff auf.
    */
-  private updateMelee(dt: number, input: Input, game: Game): void {
+  private updateMelee(dt: number, input: Controls, game: Game): void {
     const m = this.meleeDef.melee!;
     this.comboT -= dt;
     this.swordCd = Math.max(0, this.swordCd - dt);
@@ -1181,7 +1181,7 @@ export class Player {
    * Zielhilfe: wählt den Gegner, den man offensichtlich meint, und legt
    * Schlagrichtung und Ausfallschritt fest.
    */
-  private aimAttack(a: Attack, input: Input, game: Game, range: number, maxLunge: number): void {
+  private aimAttack(a: Attack, input: Controls, game: Game, range: number, maxLunge: number): void {
     const cy = game.cameraYaw;
     let dirX = -Math.sin(cy);
     let dirZ = -Math.cos(cy);
@@ -1219,7 +1219,7 @@ export class Player {
     this.attackYaw = Math.atan2(dirX, dirZ);
   }
 
-  private startQuick(input: Input, game: Game): void {
+  private startQuick(input: Controls, game: Game): void {
     // Klingentanz: nichts zu schwingen, die Klingen drehen nur kurz auf
     if (this.has('orbit')) {
       this.swordCd = 0.4;
@@ -2006,7 +2006,7 @@ export class Player {
   }
 
   // ============================================================ Fernkampf
-  private updateRanged(dt: number, input: Input, game: Game): void {
+  private updateRanged(dt: number, input: Controls, game: Game): void {
     const def = this.rangedDef;
     const r = def.ranged!;
     if (this.throwT >= 0) {

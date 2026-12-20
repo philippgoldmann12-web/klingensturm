@@ -1422,8 +1422,8 @@ export class RelicSystem {
   update(dt: number, game: Game): void {
     const pl = game.player;
     const p = pl.pos;
-    const playing = game.state === 'playing' && !pl.dead;
-    this.hudEl.classList.toggle('hidden', !playing || this.order.length === 0);
+    const playing = game.live && !pl.dead;
+    this.hudEl.classList.toggle('hidden', game.state !== 'playing' || pl.dead || this.order.length === 0);
     if (!playing) return;
     this.clock += dt;
 

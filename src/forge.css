@@ -1306,3 +1306,92 @@
 .mr-lines .mr-scale b {
   color: var(--gold);
 }
+
+/* Erzabbau unter Gefahr: die Arena bleibt am Rand sichtbar, dazu Leben und Warnung */
+.mine-danger .md-panel {
+  position: absolute;
+  left: 18px;
+  top: 18px;
+  width: 232px;
+  padding: 10px 12px;
+  background: rgba(12, 14, 22, 0.88);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  pointer-events: none;
+}
+
+.mine-danger.hidden {
+  display: none;
+}
+
+.md-hp {
+  position: relative;
+  height: 18px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.md-hp i {
+  position: absolute;
+  inset: 0;
+  transform-origin: left;
+  background: linear-gradient(#ff6a78, #b92a44);
+}
+
+.md-hp b {
+  position: relative;
+  display: block;
+  font: 700 12px/18px var(--font-ui);
+  text-align: center;
+  color: #fff;
+  text-shadow: 0 1px 3px #000;
+}
+
+.md-threat {
+  margin-top: 7px;
+  font: 600 12px var(--font-ui);
+  color: #a9b0bd;
+}
+
+.md-threat.near {
+  color: #ffb35a;
+}
+
+.md-hurt {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  box-shadow: inset 0 0 130px 30px rgba(255, 30, 50, 0.75);
+}
+
+.md-hurt.go {
+  animation: md-hurt 0.6s ease-out;
+}
+
+.mine-danger.close .md-hurt:not(.go) {
+  animation: md-near 0.8s ease-in-out infinite alternate;
+}
+
+@keyframes md-hurt {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes md-near {
+  from {
+    opacity: 0.08;
+  }
+  to {
+    opacity: 0.45;
+  }
+}
+
+.mine-bonus .mb-danger {
+  color: #ffb35a;
+}

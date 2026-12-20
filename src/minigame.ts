@@ -39,6 +39,7 @@ export abstract class Minigame {
   protected stage = new THREE.Group();
   protected rays = new THREE.Group();
   protected glow: THREE.Sprite;
+  protected backdrop: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
   protected glowTex = makeGlowTexture();
   protected light = new THREE.PointLight(0xffffff, 12, 10, 1.6);
   protected ray = new THREE.Raycaster();
@@ -56,6 +57,10 @@ export abstract class Minigame {
   private committed = false;
   /** Fenster ohne Fokus: das Minispiel wartet */
   private away = false;
+  /** Läuft draußen die Welt weiter, während man arbeitet? */
+  readonly risky: boolean = false;
+  /** Zulage auf den Ertrag für riskante Arbeit */
+  protected readonly bonus: number = 1;
   private debris: Debris[] = [];
   private done: ((finished: boolean, aborted: boolean) => void) | null = null;
   private chipGeo = new THREE.TetrahedronGeometry(0.085);
@@ -115,10 +120,22 @@ export abstract class Minigame {
     window.addEventListener('blur', () => (this.away = true));
     window.addEventListener('focus', () => (this.away = false));
 
-    const backdrop = new THREE.Mesh(new THREE.PlaneGeometry(60, 34), new THREE.MeshBasicMaterial({ map: backdropTexture(), transparent: true, depthWrite: false, toneMapped: false }));
-    backdrop.position.z = -7;
-    backdrop.renderOrder = -10;
-    this.scene.add(backdrop);
+    this.backdrop = new THREE.Mesh(
+      new THREE.PlaneGeometry(60, 34),
+      new THREE.MeshBasicMaterial({
+        map: backdropTexture([
+          [0, 'rgba(30,22,40,0.82)'],
+          [0.45, 'rgba(12,10,18,0.9)'],
+          [1, 'rgba(3,3,7,0.95)'],
+        ]),
+        transparent: true,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    );
+    this.backdrop.position.z = -7;
+    this.backdrop.renderOrder = -10;
+    this.scene.add(this.backdrop);
     this.scene.add(new THREE.HemisphereLight(0xc8d0ff, 0x2a1c20, 1.3));
     const sun = new THREE.DirectionalLight(0xffe6c4, 2.6);
     sun.position.set(-3, 4, 6);
@@ -164,6 +181,7 @@ export abstract class Minigame {
     this.time = 0;
     this.overlay.style.setProperty('--c', `#${def.color.toString(16).padStart(6, '0')}`);
     this.overlay.classList.remove('hidden');
+    this.overlay.classList.toggle('risky', this.risky);
     this.q('.mine-title').textContent = def.name;
     this.q('.mine-result').classList.add('hidden');
     this.q('.mine-abort').classList.remove('hidden');
@@ -180,6 +198,11 @@ export abstract class Minigame {
     this.clearDebris();
     this.resize();
     this.start(def.color);
+  }
+
+  /** Solange gearbeitet wird, läuft draußen die Welt (nur bei riskanter Arbeit) */
+  get worldRuns(): boolean {
+    return this.risky && this.isOpen && !this.away && this.revealT < 0;
   }
 
   /** Bühne für einen neuen Durchgang aufbauen */
@@ -212,18 +235,23 @@ export abstract class Minigame {
     const base = lines.reduce((a, l) => a + (l.won ? l.n : 0), 0);
     // auch auf leichten Stufen muss ein gewonnener Bonus mindestens ein Stück bringen
     const sure = lines[0]?.won ? lines[0].n : 0;
-    const n = Math.max(1, Math.round(base * this.scale), Math.round(sure * this.scale) + (base > sure ? 1 : 0));
+    const scale = this.scale * this.bonus;
+    const n = Math.max(1, Math.round(base * scale), Math.round(sure * scale) + (base > sure ? 1 : 0));
     this.game.collectMaterial(this.kind, n);
     const def = material(this.kind);
     this.q('.mr-icon').innerHTML = icon(def.icon);
     this.q('.mr-amount').innerHTML = `+${n} <span>${def.name}</span>`;
     this.q('.mr-lines').innerHTML =
       lines.map((l) => `<span class="${l.won ? '' : 'lost'}">${l.label} <b>+${l.won ? l.n : 0}</b></span>`).join('') +
-      `<span class="mr-scale" title="Welle und Schwierigkeit">Ertrag <b>${factor(this.scale)}</b></span>`;
+      `<span class="mr-scale" title="Welle und Schwierigkeit">Ertrag <b>${factor(this.scale)}</b></span>` +
+      (this.bonus > 1 ? `<span class="mr-scale" title="Die Horde läuft beim Abbauen weiter">Gefahrenzulage <b>${factor(this.bonus)}</b></span>` : '');
   }
 
   protected yieldChip(): string {
-    return `<span class="mb-yield" title="Wächst mit Welle und Schwierigkeit">Ertrag <b>${factor(this.scale)}</b></span>`;
+    return (
+      `<span class="mb-yield" title="Wächst mit Welle und Schwierigkeit">Ertrag <b>${factor(this.scale)}</b></span>` +
+      (this.bonus > 1 ? `<span class="mb-danger" title="Die Horde läuft beim Abbauen weiter">Gefahrenzulage <b>${factor(this.bonus)}</b></span>` : '')
+    );
   }
 
   protected progress(k: number, label: string): void {
@@ -388,14 +416,12 @@ export abstract class Minigame {
   }
 }
 
-function backdropTexture(): THREE.Texture {
+export function backdropTexture(stops: [number, string][]): THREE.Texture {
   const c = document.createElement('canvas');
   c.width = c.height = 256;
   const g = c.getContext('2d')!;
   const r = g.createRadialGradient(128, 128, 6, 128, 128, 128);
-  r.addColorStop(0, 'rgba(30,22,40,0.82)');
-  r.addColorStop(0.45, 'rgba(12,10,18,0.9)');
-  r.addColorStop(1, 'rgba(3,3,7,0.95)');
+  for (const [at, color] of stops) r.addColorStop(at, color);
   g.fillStyle = r;
   g.fillRect(0, 0, 256, 256);
   const t = new THREE.CanvasTexture(c);

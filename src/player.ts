@@ -758,14 +758,15 @@ export class Player {
     const fwdZ = -Math.cos(cy);
     const rightX = Math.cos(cy);
     const rightZ = -Math.sin(cy);
-    let ix = 0;
-    let iz = 0;
+    let ix = input.moveX;
+    let iz = input.moveY;
     if (input.down('KeyW') || input.down('ArrowUp')) iz += 1;
     if (input.down('KeyS') || input.down('ArrowDown')) iz -= 1;
     if (input.down('KeyD') || input.down('ArrowRight')) ix += 1;
     if (input.down('KeyA') || input.down('ArrowLeft')) ix -= 1;
     const move = this.tmpMove.set(fwdX * iz + rightX * ix, 0, fwdZ * iz + rightZ * ix);
-    if (move.lengthSq() > 0) move.normalize();
+    const mag = move.length();
+    if (mag > 1) move.divideScalar(mag);
     const superLock = !!this.superPose;
     if (superLock) move.set(0, 0, 0);
 
@@ -2290,6 +2291,30 @@ export class Player {
     this.facing.set(Math.sin(yaw), 0, Math.cos(yaw));
     this.group.position.copy(p);
     this.group.rotation.y = yaw;
+  }
+
+  /** Setzt den Spieler sauber für das Hauptmenü bzw. eine neue Runde zurück. */
+  resetForMenu(groundY: number): void {
+    this.dead = false;
+    this.superPose = null;
+    this.cancelActions();
+    this.riposteT = 0;
+    this.hurtFlash = 0;
+    this.dashT = 0;
+    this.dashCdT = 0;
+    this.invuln = 0;
+    this.terrainSpeed = 1;
+    this.grip = 1;
+    this.lift = 0;
+    this.spinAngle = 0;
+    this.upgrades = {};
+    this.level = 1;
+    this.xp = 0;
+    this.xpNext = 22;
+    this.pendingLevels = 0;
+    this.rig.rotation.set(0, 0, 0);
+    this.rig.position.set(0, 0, 0);
+    this.teleport(new THREE.Vector3(0, groundY, 0), Math.PI);
   }
 
   /** Bricht laufende Aufladungen ab (z. B. bei Pause oder Level-Up). */

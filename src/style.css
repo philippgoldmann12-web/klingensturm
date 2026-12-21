@@ -485,10 +485,11 @@ canvas {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: safe center;
+  overflow-y: auto;
   background: radial-gradient(ellipse at 50% 40%, rgba(10, 13, 20, 0.55), rgba(4, 5, 9, 0.92) 75%);
   backdrop-filter: blur(3px);
-  padding: 32px;
+  padding: 24px 32px;
   animation: fadeIn 0.14s ease-out;
 }
 
@@ -2490,6 +2491,17 @@ canvas {
   }
 }
 
+@media (max-width: 920px) {
+  #screen-start .controls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    max-width: min(100%, 600px);
+    gap: 6px 16px;
+  }
+  #screen-start .ctrl .what {
+    white-space: normal;
+  }
+}
+
 /* Zeilenumbruch in Steuerungs-Texten (auf niedrigen Bildschirmen einzeilig) */
 .ctrl .what .br {
   display: block;
@@ -2567,7 +2579,7 @@ canvas {
 
 /* ============================================================ Startmenü: breit
    Menü als Spalte links, rechts steht der Ritter frei in der Arena */
-@media (min-aspect-ratio: 13/10) {
+@media (min-aspect-ratio: 13/10) and (min-width: 920px) {
   #screen-start {
     align-items: flex-start;
     padding-left: clamp(24px, 4.2vw, 96px);
@@ -2637,22 +2649,25 @@ canvas {
   }
 }
 
-@media (min-aspect-ratio: 13/10) and (max-height: 820px) {
+@media (min-aspect-ratio: 13/10) and (min-width: 920px) and (max-height: 820px) {
   #screen-start .diff-pick {
-    margin: 18px 0 12px;
+    margin: 14px 0 10px;
   }
   #screen-start > .title {
-    font-size: clamp(40px, 5vw, 70px);
+    font-size: clamp(38px, 4.8vw, 66px);
+  }
+  #screen-start .subtitle {
+    margin-top: 8px;
   }
   #screen-start .controls {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    margin-top: 16px;
-    padding-top: 12px;
+    margin-top: 12px;
+    padding-top: 10px;
     gap: 5px 18px;
   }
   #screen-start .ctrl .what {
     white-space: normal;
-    line-height: 1.3;
+    line-height: 1.25;
   }
 }
 
@@ -2775,12 +2790,44 @@ canvas {
   margin-top: auto;
   background: color-mix(in srgb, var(--rarity) 14%, transparent);
 }
+#su-cards .super-card.upgrade .tag {
+  color: #1a140a;
+  background: linear-gradient(90deg, var(--sc2), var(--sc));
+  border-color: transparent;
+  font-weight: 800;
+}
 #wp-cards .card .wstats {
   margin-bottom: 16px;
 }
 .card .num {
   font-size: 11px;
   color: #e9e2d0;
+}
+
+@media (max-width: 940px) {
+  .cards {
+    gap: 12px;
+    max-width: 100%;
+  }
+  #lu-cards .card,
+  #wp-cards .card,
+  #su-cards .card {
+    width: clamp(210px, 29vw, 270px);
+    padding: 18px 14px 16px;
+  }
+  #lu-cards .card .icon,
+  #wp-cards .card .icon,
+  #su-cards .card .icon {
+    width: 68px;
+    height: 68px;
+    font-size: 38px;
+    margin-bottom: 12px;
+  }
+  #lu-cards .card .name,
+  #wp-cards .card .name,
+  #su-cards .card .name {
+    font-size: 17px;
+  }
 }
 
 @media (max-height: 820px) {
@@ -2803,4 +2850,178 @@ canvas {
 }
 #screen-dead::before {
   background: radial-gradient(ellipse at 50% 46%, transparent 35%, rgba(120, 8, 24, 0.34));
+}
+
+/* =================================================== Mobilgeräte (Hoch- & Querformat) */
+body.touch-ui #screen-start .diff-head em,
+body.touch-ui .su-hint {
+  display: none;
+}
+
+@media (max-width: 720px) {
+  .screen {
+    padding: calc(16px + env(safe-area-inset-top, 0px)) 14px calc(18px + env(safe-area-inset-bottom, 0px));
+  }
+  #screen-start .title {
+    font-size: clamp(32px, 10vw, 52px);
+    letter-spacing: 0.1em;
+  }
+  #screen-start .subtitle {
+    margin-top: 6px;
+    font-size: 10px;
+    letter-spacing: 0.32em;
+  }
+  #screen-start .ornament {
+    margin: 10px 0 8px;
+  }
+  #screen-start .diff-pick {
+    width: 100%;
+    margin: 8px 0 10px;
+  }
+  #screen-start .diff-cards {
+    width: 100%;
+    display: flex;
+    justify-content: flex-start;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    gap: 7px;
+    padding: 4px 2px 6px;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  #screen-start .diff-cards::-webkit-scrollbar {
+    display: none;
+  }
+  #screen-start .diff-card {
+    flex: 0 0 112px;
+    width: 112px;
+    padding: 10px 7px 8px;
+  }
+  #screen-start .diff-card .dc-emblem {
+    transform: scale(0.82);
+    margin: -4px 0;
+  }
+  #screen-start .diff-card .dc-name {
+    font-size: 11px;
+  }
+  #screen-start .diff-flavor {
+    font-size: 12px;
+    min-height: 0;
+  }
+  #screen-start #btn-play {
+    padding: 12px 18px;
+    min-width: 0;
+  }
+  .dead-actions,
+  .pause-actions {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+  }
+  .dead-actions .btn,
+  .pause-actions .btn {
+    min-width: 0;
+    padding: 12px 18px;
+    font-size: 12px;
+  }
+  .result-grid {
+    gap: 10px;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .cards {
+    gap: 10px;
+    width: 100%;
+  }
+  #lu-cards .card,
+  #wp-cards .card,
+  #su-cards .card {
+    width: min(340px, 100%);
+    padding: 14px 16px;
+  }
+  #lu-cards .card .icon,
+  #wp-cards .card .icon,
+  #su-cards .card .icon {
+    width: 56px;
+    height: 56px;
+    font-size: 32px;
+    margin-bottom: 10px;
+  }
+  #lu-cards .card .desc {
+    min-height: 0;
+  }
+  .levelup-title {
+    font-size: clamp(26px, 7vw, 40px);
+  }
+  .levelup-sub {
+    margin: 6px 0 14px;
+    letter-spacing: 0.2em;
+  }
+}
+
+/* Querformat-Smartphones (flacher Bildschirm) */
+@media (max-height: 460px) {
+  .screen {
+    padding: 10px calc(16px + env(safe-area-inset-right, 0px)) 10px calc(16px + env(safe-area-inset-left, 0px));
+  }
+  #screen-start .title {
+    font-size: clamp(28px, 5vw, 42px);
+  }
+  #screen-start .subtitle,
+  #screen-start .ornament,
+  #screen-start .diff-head {
+    display: none;
+  }
+  #screen-start .diff-pick {
+    margin: 6px 0;
+  }
+  #screen-start .diff-card {
+    padding: 6px 6px 5px;
+  }
+  #screen-start .diff-card .dc-stats {
+    display: none;
+  }
+  #screen-start .diff-flavor {
+    font-size: 11px;
+    margin-top: 4px;
+  }
+  #screen-start #btn-play {
+    padding: 9px 16px;
+  }
+  .levelup-title {
+    font-size: 24px;
+  }
+  .levelup-sub {
+    margin: 3px 0 10px;
+    font-size: 10px;
+  }
+  .cards {
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+  #lu-cards .card,
+  #wp-cards .card,
+  #su-cards .card {
+    width: clamp(180px, 30vw, 250px);
+    padding: 10px 10px 10px;
+  }
+  #lu-cards .card .icon,
+  #wp-cards .card .icon,
+  #su-cards .card .icon {
+    width: 44px;
+    height: 44px;
+    font-size: 26px;
+    margin-bottom: 6px;
+  }
+  #lu-cards .card .name,
+  #wp-cards .card .name,
+  #su-cards .card .name {
+    font-size: 14px;
+  }
+  #lu-cards .card .desc,
+  #wp-cards .card .desc,
+  #su-cards .card .desc {
+    font-size: 11px;
+    min-height: 0;
+  }
 }

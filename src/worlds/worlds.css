@@ -244,10 +244,43 @@
     grid-template-columns: 1fr;
     grid-template-rows: auto auto minmax(160px, 1fr) auto;
     overflow-y: auto;
+    padding: calc(12px + env(safe-area-inset-top, 0px)) 12px calc(16px + env(safe-area-inset-bottom, 0px));
+    gap: 10px 0;
+  }
+  .wd-top {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .wd-top h1 {
+    font-size: clamp(20px, 5.6vw, 30px);
+    flex: 1;
+    text-align: center;
+    padding-right: 44px;
+  }
+  .wd-back {
+    white-space: nowrap;
+    padding: 7px 11px;
+    font-size: 12px;
+  }
+  .wd-hint {
+    display: none;
   }
   .wd-list {
-    flex-direction: row;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+  }
+  .wd-card {
+    padding: 9px 10px;
+    gap: 8px;
+  }
+  .wd-card i {
+    width: 24px;
+    height: 24px;
+  }
+  .wd-card b {
+    font-size: 13px;
   }
   .wd-card small,
   .wd-card em {
@@ -257,8 +290,13 @@
   .wd-card:hover {
     transform: none;
   }
-  .wd-hint {
-    display: none;
+  .wd-detail {
+    padding: 16px;
+  }
+  .wd-go {
+    margin-top: 14px;
+    padding: 11px;
+    font-size: 15px;
   }
 }
 @media (max-height: 760px) {

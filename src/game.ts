@@ -22,21 +22,22 @@ import { kitWarmup } from './heroKits';
 import { HeroScreen } from './heroScreen';
 import { HeroSystem } from './heroSystem';
 import { Harvest } from './harvest';
-import { getDifficulty } from './difficulty';
+import { getDifficulty, setDifficulty, type DifficultyId } from './difficulty';
 import { clamp, damp, pick } from './math';
 import { PickupManager } from './pickups';
 import { PostFX } from './postfx';
 import { Player } from './player';
 import { ProjectileManager } from './projectiles';
+import { BASE_SENSITIVITY, SettingsScreen, type GameSettings, type QualityLevel } from './settings';
 import { FIRST_SUPER_LEVEL, isSuperLevel, rollSupers, SUPERS, SuperSystem, superById, type SuperDef } from './supers';
 import { makeGlowTexture } from './textures';
 import { TimeControl } from './time';
+import { TouchControls } from './touch';
 import { UI } from './ui';
 import { rollUpgrades, type Upgrade } from './upgrades';
 import { rollWeapons, WEAPONS, weaponById, type OnHit, type WeaponDef } from './weapons';
 import { setHeightSource, World } from './world';
 import { sandbox } from './sandbox';
-import { setDifficulty } from './difficulty';
 import { TutorialMenu } from './tutorial/menu';
 import { loadTutorial } from './tutorial/progress';
 import { Tutorial } from './tutorial/tutorial';
@@ -79,7 +80,6 @@ const BOSS_NAMES = [
 
 /** Spieltempo im Kampf (Bewegung, Angriffe, Abklingzeiten) */
 const GAME_TEMPO = 1.12;
-const SENSITIVITY = 0.0022;
 /** Blickrichtung der Menükamera (vom Ritter aus gesehen). */
 const MENU_AZIMUTH = -1.38;
 /** Neigung: positiv = nach unten schauen, negativ = nach oben. */
@@ -117,6 +117,8 @@ export class Game {
   private readonly smithy: ForgeScreen;
   /** Relikte, Orte auf der Karte und Chronik */
   readonly discovery: Discovery;
+  /** Multi-Touch-Steuerung für Smartphone & Tablet */
+  readonly touch: TouchControls;
   /** Gewählter Held samt Mechanik, und seine Auswahlhalle */
   readonly hero: HeroSystem;
   private readonly hall: HeroScreen;
@@ -130,7 +132,12 @@ export class Game {
   /** läuft gerade das Tutorial? Dann gibt es keine Wellen, und nichts wird gespeichert */
   tutorial: Tutorial | null = null;
   private tutorialStart: number | null = null;
+  private savedDiffBeforeTutorial: DifficultyId | null = null;
   private readonly tutorialMenu: TutorialMenu;
+  readonly settings: SettingsScreen;
+  private settingsReturn: 'menu' | 'paused' | null = null;
+  private qualityApplied: QualityLevel | null = null;
+  private bootDone = false;
 
   state: GameState = 'menu';
   cameraYaw = 0;
@@ -290,6 +297,18 @@ export class Game {
     this.warmup.add(this.realm.warmup());
 
     this.worldScreen = new WorldScreen(this.audio, () => this.ui.showStart());
+    this.touch = new TouchControls(this);
+    this.settings = new SettingsScreen({
+      onChange: (s) => this.applySettings(s),
+      onPreviewSfx: () => this.audio.previewSfx(),
+      onPreviewAmbience: () => this.audio.previewAmbience(),
+      onClick: () => {
+        this.audio.start();
+        this.audio.uiClick();
+      },
+      onClose: () => this.closeSettings(),
+    });
+    this.applySettings(this.settings.data);
 
     // ---- UI-Callbacks
     this.tutorialMenu = new TutorialMenu({
@@ -307,6 +326,7 @@ export class Game {
       this.audio.uiClick();
       this.tutorialMenu.open();
     };
+    this.ui.onSettings = () => this.openSettings();
     this.ui.onChapters = () => this.leaveTutorial('chapters');
     this.ui.onForge = () => this.openSmithy();
     this.ui.onHeroes = () => this.openHall();
@@ -314,28 +334,21 @@ export class Game {
       if (this.menuFree) this.discovery.openChronicle();
     };
     this.ui.onWorlds = () => this.openWorlds();
-    this.ui.onRestartForge = () => {
-      try {
-        window.sessionStorage.setItem(FORGE_FLAG, '1');
-      } catch {
-        /* dann eben über das Hauptmenü */
-      }
-      window.location.reload();
-    };
-    this.ui.onQuit = () => {
-      this.meta.flush();
-      window.location.reload();
-    };
+    this.ui.onRestartForge = () => this.returnToMenu('forge');
+    this.ui.onPlayAgain = () => this.returnToMenu('play');
+    this.ui.onQuit = () => this.returnToMenu();
     this.ui.onStart = () => this.startGame();
     this.ui.onDifficulty = (d) => {
       this.audio.start();
       this.audio.difficulty(d.id);
     };
     this.ui.onResume = () => this.resume();
-    this.ui.onRestart = () => window.location.reload();
-    this.ui.onShakeChange = (v) => (this.camRig.strength = v);
-    this.camRig.strength = this.ui.shakeStrength;
+    this.ui.onRestart = () => this.returnToMenu();
+    this.ui.onEquipSlot = (i) => {
+      if (this.state === 'playing') this.player.equip(i, this);
+    };
 
+    this.input.captureKeys = () => this.state === 'playing';
     this.input.onLockChange = (locked) => {
       if (locked) {
         if (this.lockPurpose) this.onLockAcquired();
@@ -346,11 +359,28 @@ export class Game {
     this.input.onLockError = () => this.handleLockError();
 
     window.addEventListener('resize', () => this.onResize());
+    document.addEventListener('visibilitychange', () => {
+      this.audio.setTabHidden(document.hidden);
+      if (document.hidden) {
+        if (this.state === 'playing') this.pause();
+      } else {
+        this.lastTime = performance.now();
+      }
+    });
+    window.addEventListener('blur', () => {
+      if (this.state === 'playing' && !this.input.locked) this.pause();
+    });
     window.addEventListener('keydown', (e) => {
-      // Cheat-Kombination wird gerade gegriffen: weder Ton noch Pause umschalten
-      if (this.cheats.comboHeld()) return;
-      if (e.code === 'KeyM') this.audio.toggleMute();
-      if ((e.code === 'Escape' || e.code === 'KeyP') && this.state === 'playing' && !this.lockPurpose) {
+      // Cheat-Kombination wird gerade gegriffen oder Modifier gedrückt: nichts umschalten
+      if (this.cheats.comboHeld() || e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const typing = !!target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA');
+      if (e.code === 'KeyM' && !typing && !e.repeat) {
+        const muted = this.audio.toggleMute();
+        this.settings.setMuted(muted);
+        this.ui.showMuteToast(muted);
+      }
+      if ((e.code === 'Escape' || e.code === 'KeyP') && !typing && !e.repeat && this.state === 'playing' && !this.lockPurpose) {
         this.pause();
       }
     });
@@ -386,6 +416,7 @@ export class Game {
 
   private openHall(): void {
     if (!this.menuFree) return;
+    this.dismissBoot();
     this.audio.start();
     this.audio.uiClick();
     this.ui.hideStart();
@@ -425,6 +456,14 @@ export class Game {
     return this.harvest.nodes;
   }
 
+  /** Steht gerade ein Ort oder ein Rohstoff-Vorkommen in Reichweite (für Touch-Kontextknopf)? */
+  get interactKind(): 'landmark' | 'harvest' | null {
+    if (this.supers.active) return null;
+    if (this.landmarks.reachable && (!this.harvest.reachable || this.landmarks.nearDist <= this.harvest.nearDist)) return 'landmark';
+    if (this.harvest.reachable) return 'harvest';
+    return null;
+  }
+
   /** Reliktfenster: Das Spiel hält an. Liefert die Rückkehr ins Spiel. */
   enterRelicModal(): (viaEscape: boolean) => void {
     this.state = 'relicpick';
@@ -449,11 +488,96 @@ export class Game {
 
   /** Hauptmenü ohne offenen Unterbildschirm – nur dann darf sich ein neuer öffnen. */
   private get menuFree(): boolean {
-    return this.state === 'menu' && !this.lockPurpose && !this.smithy.isOpen && !this.discovery.isOpen && !this.hall.isOpen && !this.worldScreen.isOpen && !this.tutorialMenu.isOpen;
+    return (
+      this.state === 'menu' &&
+      !this.lockPurpose &&
+      !this.smithy.isOpen &&
+      !this.discovery.isOpen &&
+      !this.hall.isOpen &&
+      !this.worldScreen.isOpen &&
+      !this.tutorialMenu.isOpen &&
+      !this.settings.isOpen
+    );
+  }
+
+  private openSettings(): void {
+    if (this.settings.isOpen) return;
+    if (this.menuFree) {
+      this.dismissBoot();
+      this.audio.start();
+      this.audio.uiClick();
+      this.settingsReturn = 'menu';
+      this.ui.hideStart();
+      this.settings.open();
+    } else if (this.state === 'paused' && !this.lockPurpose) {
+      this.audio.start();
+      this.audio.uiClick();
+      this.settingsReturn = 'paused';
+      this.ui.showPause(false);
+      this.settings.open();
+    }
+  }
+
+  private closeSettings(): void {
+    const ret = this.settingsReturn;
+    this.settingsReturn = null;
+    if (ret === 'menu' && this.state === 'menu') this.ui.showStart();
+    else if (ret === 'paused' && this.state === 'paused') this.ui.showPause(true);
+  }
+
+  private applySettings(s: GameSettings): void {
+    this.audio.setVolumes(s.masterVolume, s.sfxVolume, s.ambienceVolume, s.muted);
+    this.camRig.strength = s.shake;
+    this.ui.showDamageNumbers = s.damageNumbers;
+    this.ui.setShowFps(s.showFps);
+    this.applyQuality(s.quality);
+  }
+
+  private applyQuality(q: QualityLevel): void {
+    if (q === this.qualityApplied) return;
+    this.qualityApplied = q;
+    const maxPr = q === 'high' ? 1.5 : q === 'medium' ? 1.15 : 0.85;
+    const shadows = q !== 'low';
+    const shadowSize = q === 'high' ? 2048 : q === 'medium' ? 1024 : 512;
+    const bloom = q !== 'low';
+
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPr));
+    this.postfx.setBloom(bloom);
+
+    const shadowChanged = this.renderer.shadowMap.enabled !== shadows;
+    this.renderer.shadowMap.enabled = shadows;
+    this.scene.traverse((obj) => {
+      if (obj instanceof THREE.DirectionalLight) {
+        if (obj.userData.origShadow === undefined) obj.userData.origShadow = obj.castShadow;
+        if (obj.userData.origShadow) {
+          obj.castShadow = shadows;
+          if (shadows && (obj.shadow.mapSize.x !== shadowSize || obj.shadow.mapSize.y !== shadowSize)) {
+            obj.shadow.mapSize.set(shadowSize, shadowSize);
+            obj.shadow.map?.dispose();
+            obj.shadow.map = null;
+          }
+        }
+      } else if (shadowChanged && obj instanceof THREE.Mesh) {
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of mats) if (m) m.needsUpdate = true;
+      }
+    });
+    if (shadowChanged) this.renderer.shadowMap.needsUpdate = true;
+    this.onResize();
+  }
+
+  private dismissBoot(): void {
+    if (this.bootDone) return;
+    this.bootDone = true;
+    const el = document.getElementById('boot');
+    if (!el) return;
+    el.classList.add('done');
+    window.setTimeout(() => el.remove(), 650);
   }
 
   private openWorlds(): void {
     if (!this.menuFree) return;
+    this.dismissBoot();
     this.audio.start();
     this.audio.uiClick();
     this.ui.hideStart();
@@ -462,6 +586,7 @@ export class Game {
 
   private openSmithy(): void {
     if (!this.menuFree) return;
+    this.dismissBoot();
     this.audio.start();
     this.audio.uiClick();
     this.ui.hideStart();
@@ -576,7 +701,8 @@ export class Game {
     if (this.lockPurpose) return;
     this.lockPurpose = purpose;
     this.lockFails = 0;
-    if (this.input.locked || this.input.allowUnlocked) {
+    if (this.input.locked || this.input.allowUnlocked || this.touch.enabled) {
+      if (this.touch.enabled) this.input.allowUnlocked = true;
       this.onLockAcquired();
       return;
     }
@@ -635,6 +761,7 @@ export class Game {
     this.meta.flush();
     this.chronicle.flush();
     this.hero.store.flush();
+    this.savedDiffBeforeTutorial = getDifficulty().id;
     sandbox.on = true;
     setDifficulty('normal');
     this.ui.hideStart();
@@ -646,14 +773,114 @@ export class Game {
     this.tutorial.start(chapter);
   }
 
-  /** Zurück ins Hauptmenü: Neuladen verwirft alles, was in der Übung passiert ist. */
+  /** Zurück ins Hauptmenü ohne Seiten-Neuladen: Sandbox wird sauber verworfen. */
   private leaveTutorial(to: 'chapters' | 'tour'): void {
-    try {
-      window.sessionStorage.setItem(TUTORIAL_FLAG, to);
-    } catch {
-      /* dann eben ins Hauptmenü */
+    this.returnToMenu(to);
+  }
+
+  /**
+   * Kehrt ohne Neuladen der Seite sauber ins Hauptmenü zurück (oder direkt in
+   * Schmiede, Tutorial-Kapitelwahl, Rundgang oder eine neue Runde). So fallen
+   * die mehreren Sekunden Shader-Kompilierung nach jeder Runde komplett weg.
+   */
+  returnToMenu(next?: 'forge' | 'chapters' | 'tour' | 'play'): void {
+    if (this.settings.isOpen) {
+      this.settingsReturn = null;
+      this.settings.close();
     }
-    window.location.reload();
+    this.lockPurpose = null;
+    window.clearTimeout(this.lockWatchdog);
+    window.clearTimeout(this.lockRetry);
+    this.input.unlock();
+
+    if (this.tutorial) {
+      this.tutorial.dispose();
+      this.tutorial = null;
+      sandbox.on = false;
+      this.meta.reload();
+      this.chronicle.reload();
+      this.hero.store.reload();
+      if (this.savedDiffBeforeTutorial) {
+        setDifficulty(this.savedDiffBeforeTutorial);
+        this.savedDiffBeforeTutorial = null;
+      }
+      this.ui.syncDifficulty();
+    } else {
+      this.meta.flush();
+      this.chronicle.flush();
+      this.hero.store.flush();
+    }
+
+    this.enemies.clear();
+    this.projectiles.clear();
+    this.pickups.clear();
+    this.forgeMelee.clear();
+    this.forgeRanged.clear();
+    this.bosses.reset();
+    this.supers.reset();
+    this.harvest.clear();
+    this.landmarks.clear();
+    this.relics.clear(this);
+    this.effects.clear();
+    this.postfx.clearEffects();
+    this.postfx.superTint(0, 0);
+    this.postfx.setVortex(null, 0, 0);
+    this.timeCtl.reset();
+    this.camRig.reset();
+    this.realm.reset();
+    this.hero.end();
+    this.hero.apply();
+
+    this.wave = 0;
+    this.kills = 0;
+    this.runTime = 0;
+    this.waveState = 'idle';
+    this.intermissionT = 0;
+    this.spawnQueue = [];
+    this.waveClock = 0;
+    this.boss = null;
+    this.bossName = '';
+    this.seenTypes.clear();
+    this.soulSites = [];
+    this.pendingWeaponPick = false;
+    this.pendingSuperPick = false;
+    this.superDeniedT = 0;
+    this.modalT = 0;
+    this.combo = 0;
+    this.comboT = 0;
+    this.deadT = 0;
+    this.deathShown = false;
+    this.runLoot = {};
+    this.aimBlend = 0;
+    this.consolePrev = null;
+
+    this.player.resetForMenu(this.world.heightAt(0, 0));
+    this.applyLoadout();
+    this.cameraYaw = 0;
+    this.cameraPitch = 0.3;
+    this.cameraDist = 8.6;
+    this.camTarget.set(0, this.player.pos.y + 2, 0);
+
+    this.ui.resetForMenu();
+    this.ui.setForgeHint(this.meta.hasAction());
+    this.updateHeroHint();
+    this.discovery.refreshHint();
+    this.state = 'menu';
+    this.input.endFrame();
+
+    if (next === 'forge') {
+      this.openSmithy();
+    } else if (next === 'chapters') {
+      this.tutorialMenu.open();
+    } else if (next === 'tour') {
+      this.ui.showStart();
+      this.tutorialMenu.tour();
+    } else if (next === 'play') {
+      this.ui.showStart();
+      this.startGame();
+    } else {
+      this.ui.showStart();
+    }
   }
 
   /** Arena und Ritter auf Anfang (vor jedem Kapitel). */
@@ -724,6 +951,7 @@ export class Game {
 
   private startGame(): void {
     if (!this.menuFree) return;
+    this.dismissBoot();
     this.audio.start();
     this.audio.uiClick();
     this.requestLock('start');
@@ -750,6 +978,10 @@ export class Game {
     this.camTarget.set(this.player.pos.x, this.player.pos.y + 2, this.player.pos.z);
     this.discovery.onRunStart();
     this.startWave(1);
+  }
+
+  pauseFromUi(): void {
+    this.pause();
   }
 
   private pause(): void {
@@ -1563,7 +1795,9 @@ export class Game {
     this.camRig.update(dt);
     // beim Rennen in den Gegner weitet sich das Bild leicht
     const dashing = this.player.dashT > 0 ? 3 : 0;
-    this.camRig.apply(this.camera, THREE.MathUtils.lerp(62 + dashing, 50, this.aimBlend));
+    const baseFov = this.settings.data.fov;
+    const aimFov = Math.max(36, baseFov * (50 / 62));
+    this.camRig.apply(this.camera, THREE.MathUtils.lerp(baseFov + dashing, aimFov, this.aimBlend));
     this.camera.updateMatrixWorld();
   }
 
@@ -1743,6 +1977,7 @@ export class Game {
           if (++this.warmupFrames > 3) {
             this.scene.remove(this.warmup);
             this.warmup = null;
+            this.dismissBoot();
           }
         }
         this.updateCamera(dt, true);
@@ -1754,7 +1989,7 @@ export class Game {
       }
       case 'playing': {
         // Mausblick (beim Zielen etwas feiner)
-        const sens = SENSITIVITY * (1 - this.aimBlend * 0.35);
+        const sens = BASE_SENSITIVITY * this.settings.data.sensitivity * (1 - this.aimBlend * 0.35);
         this.cameraYaw -= this.input.mouseDX * sens;
         this.cameraPitch = clamp(this.cameraPitch + this.input.mouseDY * sens, PITCH_MIN, PITCH_MAX);
         if (this.input.wheel !== 0) this.cameraDist = clamp(this.cameraDist + this.input.wheel * 0.8, 4.5, 13);
@@ -1870,6 +2105,8 @@ export class Game {
     this.harvest.updateWorld(running || digging ? t.world : 0, orbs && this.landmarks.nearDist <= this.harvest.nearDist);
     this.discovery.update(this.state === 'playing' || digging ? t.world : 0, orbs && this.harvest.nearDist < this.landmarks.nearDist);
     if (this.state === 'mining') this.harvest.update(dt);
+    this.ui.updateFps(dt);
+    this.touch.update();
     this.postfx.render(dt, this.aimBlend, this.timeCtl.slowAmount, this.state === 'dead' ? 0 : this.player.hp / this.player.stats.maxHp);
     if (this.state === 'mining') this.harvest.render(this.renderer);
   }

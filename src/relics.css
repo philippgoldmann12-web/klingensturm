@@ -722,6 +722,48 @@
   gap: 16px;
 }
 
+@media (max-width: 960px) {
+  .chr-top {
+    flex-wrap: wrap;
+    gap: 8px 10px;
+    padding: 8px 12px;
+  }
+  .chr-summary {
+    display: none;
+  }
+  .chr-body {
+    grid-template-columns: clamp(220px, 32vw, 300px) minmax(0, 1fr) clamp(230px, 34vw, 320px);
+    gap: 10px;
+  }
+}
+
+@media (max-width: 760px) {
+  .chronicle {
+    overflow-y: auto;
+    padding: calc(10px + env(safe-area-inset-top, 0px)) 10px calc(16px + env(safe-area-inset-bottom, 0px));
+  }
+  .chr-body {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto 160px auto;
+    overflow: visible;
+  }
+  .chr-left {
+    max-height: 220px;
+  }
+  .chr-detail {
+    max-height: none;
+    overflow: visible;
+  }
+  .lm-modal-cards,
+  .pact-cards {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  body.touch-ui .chronicle kbd {
+    display: none;
+  }
+}
+
 .chronicle:not([data-tab='relics']) .chr-body {
   display: flex;
 }

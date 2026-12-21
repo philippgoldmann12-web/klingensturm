@@ -93,7 +93,7 @@ export class HeroScreen {
     stage.addEventListener('pointercancel', () => (this.dragX = null));
 
     window.addEventListener('keydown', (e) => {
-      if (!this.isOpen || e.repeat) return;
+      if (!this.isOpen || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
       const i = HEROES.findIndex((h) => h.id === this.shown);
       if (e.code === 'Escape') this.close();
       else if (e.code === 'ArrowUp' || e.code === 'KeyW' || e.code === 'ArrowLeft' || e.code === 'KeyA') this.show(HEROES[(i + HEROES.length - 1) % HEROES.length].id);

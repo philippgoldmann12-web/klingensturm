@@ -211,6 +211,14 @@ export class HeroStore {
     }
   }
 
+  /** Verwirft ungespeicherte Sandbox-Änderungen (Tutorial) und lädt sauber neu. */
+  reload(): void {
+    window.clearTimeout(this.saveT);
+    this.saveT = 0;
+    this.data = empty();
+    this.load();
+  }
+
   flush(): void {
     window.clearTimeout(this.saveT);
     this.saveT = 0;

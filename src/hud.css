@@ -18,6 +18,10 @@
   flex: none;
 }
 
+.gi[fill='none'] {
+  fill: none;
+}
+
 /* ------------------------------------------------------- Statuszeile oben */
 .top-center {
   position: absolute;
@@ -508,6 +512,10 @@
   opacity: 1;
 }
 
+.hud:has(.hotbar:not(.few)) .hints {
+  opacity: 0;
+}
+
 .hints b {
   color: var(--gold);
   font-weight: 700;
@@ -518,5 +526,44 @@
 @media (max-width: 1420px) {
   .hud:has(.boss-wrap.active) .enemy-intro {
     top: 118px;
+  }
+}
+
+@media (max-width: 960px) {
+  .dock {
+    max-width: calc(100vw - 20px);
+  }
+  .ability {
+    width: clamp(178px, 26vw, 250px);
+    height: 60px;
+    gap: 8px;
+    padding: 6px 10px 6px 8px;
+  }
+  .ability .aicon {
+    width: 40px;
+    height: 40px;
+    font-size: 26px;
+  }
+  .ability .name {
+    font-size: 13.5px;
+  }
+  .ability .desc {
+    font-size: 11px;
+  }
+  .ability.dash {
+    width: 56px;
+  }
+  .super-orb .slbl {
+    display: none;
+  }
+  .wave-pill {
+    gap: 12px;
+    padding: 7px 16px 7px 18px;
+  }
+  .wave-pill .wave {
+    font-size: 17px;
+  }
+  .wave-pill .stat {
+    font-size: 15px;
   }
 }

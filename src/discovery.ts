@@ -51,6 +51,10 @@ export class Discovery {
     this.game.ui.showStart();
   }
 
+  refreshHint(): void {
+    this.menuHint();
+  }
+
   private menuHint(): void {
     this.game.ui.setChronicleHint(this.chronicle.unclaimedCount, this.chronicle.discoveredCount, RELICS.length);
   }

@@ -265,6 +265,14 @@ export class PostFX {
     this.vortexStrength = strength;
   }
 
+  setBloom(enabled: boolean): void {
+    this.bloom.enabled = enabled;
+  }
+
+  get bloomEnabled(): boolean {
+    return this.bloom.enabled;
+  }
+
   clearEffects(): void {
     this.waves.length = 0;
     this.blurAmt = this.flashAmt = this.hurt = 0;

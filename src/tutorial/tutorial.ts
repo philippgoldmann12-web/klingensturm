@@ -95,7 +95,7 @@ export class Tutorial {
       <div class="tp-keys"></div>
       <div class="tp-goal"><div class="tp-bar"><i></i></div><b></b></div>
       <div class="tp-tip"></div>
-      <div class="tp-foot"><span class="tp-next"><kbd>Enter</kbd> Weiter</span><span class="tp-skip"><kbd>N</kbd> Überspringen</span><span><kbd>Esc</kbd> Kapitel &amp; Beenden</span></div>
+      <div class="tp-foot"><button type="button" class="tp-next"><kbd>Enter</kbd> Weiter</button><button type="button" class="tp-skip"><kbd>N</kbd> Überspringen</button><span class="tp-esc"><kbd>Esc</kbd> Kapitel &amp; Beenden</span></div>
       <div class="tp-check">✓</div>`;
     this.arrow = document.createElement('div');
     this.arrow.className = 'tut-arrow hidden';
@@ -107,6 +107,18 @@ export class Tutorial {
       window.addEventListener(type, fn);
       this.off.push(() => window.removeEventListener(type, fn));
     };
+    this.panel.querySelector('.tp-next')!.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (this.game.state !== 'playing' || this.doneT >= 0 || !this.step.info) return;
+      this.game.audio.uiClick();
+      this.next();
+    });
+    this.panel.querySelector('.tp-skip')!.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (this.game.state !== 'playing' || this.doneT >= 0 || this.game.supers.active) return;
+      this.game.audio.uiClick();
+      this.next();
+    });
     listen('keydown', (e) => {
       this.held.add(e.code);
       if (e.repeat || this.game.state !== 'playing' || this.doneT >= 0) return;

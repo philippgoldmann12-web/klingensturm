@@ -572,6 +572,55 @@
   }
 }
 
+@media (max-width: 760px) {
+  .hall {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto auto 190px auto;
+    overflow-y: auto;
+    padding: calc(10px + env(safe-area-inset-top, 0px)) 12px calc(16px + env(safe-area-inset-bottom, 0px));
+    gap: 10px;
+  }
+  .hs-list {
+    flex-direction: row;
+    justify-content: flex-start;
+    overflow-x: auto;
+    gap: 8px;
+    padding-bottom: 2px;
+    scrollbar-width: none;
+  }
+  .hs-card {
+    flex: 0 0 164px;
+    padding: 8px 10px;
+  }
+  .hs-detail {
+    max-height: none;
+    overflow: visible;
+  }
+  body.touch-ui .hall kbd {
+    display: none;
+  }
+}
+
+@media (max-height: 480px) {
+  .hall {
+    grid-template-columns: 185px minmax(0, 1fr) 255px;
+    padding: 8px 10px;
+    gap: 8px;
+  }
+  .hs-card {
+    padding: 8px 10px;
+  }
+}
+
+body.touch-ui .hero-hud {
+  width: min(300px, calc(100vw - 24px));
+  padding: 4px 8px 4px 6px;
+}
+
+body.touch-ui .hero-hud .hh-key {
+  display: none;
+}
+
 /* ============================================================ Anzeige im Kampf */
 .hero-hud {
   --hc: #c77dff;

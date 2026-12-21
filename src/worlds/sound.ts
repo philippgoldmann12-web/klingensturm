@@ -49,7 +49,7 @@ export class RealmSound {
     const { ctx } = bus;
     const out = ctx.createGain();
     out.gain.value = 0.5;
-    out.connect(bus.out);
+    out.connect(bus.ambience);
 
     const drone = (freqs: number[], cut: number, vol: number, types: OscillatorType[]) => {
       const g = ctx.createGain();
@@ -124,24 +124,24 @@ export class RealmSound {
     if (this.world === 'glut') {
       if (this.wait[0] <= 0) {
         this.wait[0] = 0.04 + r() * 0.35;
-        this.noise({ dur: 0.012 + r() * 0.03, vol: 0.02 + r() * 0.05, freq: 2200 + r() * 3000, type: 'highpass' });
+        this.noise({ dur: 0.012 + r() * 0.03, vol: 0.02 + r() * 0.05, freq: 2200 + r() * 3000, type: 'highpass' }, true);
       }
       if (this.wait[1] <= 0) {
         this.wait[1] = 0.5 + r() * 2;
         const f = 70 + r() * 90;
-        this.tone({ freq: f, to: f * 2.6, dur: 0.14, vol: 0.05, attack: 0.05, send: 0.4 });
+        this.tone({ freq: f, to: f * 2.6, dur: 0.14, vol: 0.05, attack: 0.05, send: 0.4 }, true);
       }
     } else if (this.world === 'frost') {
       if (this.wait[0] <= 0) {
         this.wait[0] = 4 + r() * 8;
         const f = 900 + r() * 700;
-        this.tone({ freq: f, to: f * 0.35, dur: 0.5, vol: 0.012, type: 'triangle', send: 1.2 });
-        this.noise({ dur: 0.2, vol: 0.025, freq: 3200, to: 900, q: 6, type: 'bandpass', send: 0.8 });
+        this.tone({ freq: f, to: f * 0.35, dur: 0.5, vol: 0.012, type: 'triangle', send: 1.2 }, true);
+        this.noise({ dur: 0.2, vol: 0.025, freq: 3200, to: 900, q: 6, type: 'bandpass', send: 0.8 }, true);
       }
       if (this.wait[1] <= 0) {
         this.wait[1] = 6 + r() * 10;
         const notes = [1318.5, 1568, 1975.5, 2349];
-        for (let i = 0; i < 3; i++) this.tone({ freq: notes[Math.floor(r() * 4)], dur: 1.1, vol: 0.006, delay: i * 0.22, send: 1.5 });
+        for (let i = 0; i < 3; i++) this.tone({ freq: notes[Math.floor(r() * 4)], dur: 1.1, vol: 0.006, delay: i * 0.22, send: 1.5 }, true);
       }
     } else if (this.world === 'moor') {
       // Frosch: kurze, gerollte Silben
@@ -149,33 +149,33 @@ export class RealmSound {
         this.wait[0] = 1.2 + r() * 3.5;
         const f = r() < 0.5 ? 150 + r() * 40 : 320 + r() * 90;
         const n = 2 + Math.floor(r() * 4);
-        for (let i = 0; i < n; i++) this.tone({ freq: f, to: f * 1.35, dur: 0.07, vol: 0.016, type: 'square', delay: i * 0.095, send: 0.5 });
+        for (let i = 0; i < n; i++) this.tone({ freq: f, to: f * 1.35, dur: 0.07, vol: 0.016, type: 'square', delay: i * 0.095, send: 0.5 }, true);
       }
       // Tropfen
       if (this.wait[1] <= 0) {
         this.wait[1] = 0.6 + r() * 2.4;
         const f = 500 + r() * 900;
-        this.tone({ freq: f, to: f * 1.9, dur: 0.09, vol: 0.022, send: 1.3 });
+        this.tone({ freq: f, to: f * 1.9, dur: 0.09, vol: 0.022, send: 1.3 }, true);
       }
       // ferne Eule
       if (this.wait[2] <= 0) {
         this.wait[2] = 14 + r() * 18;
-        this.tone({ freq: 392, to: 370, dur: 0.45, vol: 0.02, attack: 0.1, send: 1.5 });
-        this.tone({ freq: 330, to: 300, dur: 0.7, vol: 0.02, delay: 0.6, attack: 0.15, send: 1.5 });
+        this.tone({ freq: 392, to: 370, dur: 0.45, vol: 0.02, attack: 0.1, send: 1.5 }, true);
+        this.tone({ freq: 330, to: 300, dur: 0.7, vol: 0.02, delay: 0.6, attack: 0.15, send: 1.5 }, true);
       }
     }
   }
 
-  private out(bus: AudioBus, g: GainNode, send: number): void {
-    g.connect(bus.out);
-    if (send > 0) {
+  private out(bus: AudioBus, g: GainNode, send: number, ambient = false): void {
+    g.connect(ambient ? bus.ambience : bus.out);
+    if (send > 0 && !ambient) {
       const s = bus.ctx.createGain();
       s.gain.value = send;
       g.connect(s).connect(bus.reverb);
     }
   }
 
-  tone(o: Tone): void {
+  tone(o: Tone, ambient = false): void {
     const bus = this.bus();
     if (!bus) return;
     const { ctx } = bus;
@@ -189,12 +189,12 @@ export class RealmSound {
     g.gain.exponentialRampToValueAtTime(o.vol, t + (o.attack ?? 0.004));
     g.gain.exponentialRampToValueAtTime(0.0001, t + o.dur);
     osc.connect(g);
-    this.out(bus, g, o.send ?? 0);
+    this.out(bus, g, o.send ?? 0, ambient);
     osc.start(t);
     osc.stop(t + o.dur + 0.02);
   }
 
-  noise(o: Noise): void {
+  noise(o: Noise, ambient = false): void {
     const bus = this.bus();
     if (!bus) return;
     const { ctx } = bus;
@@ -211,7 +211,7 @@ export class RealmSound {
     g.gain.exponentialRampToValueAtTime(o.vol, t + (o.attack ?? 0.002));
     g.gain.exponentialRampToValueAtTime(0.0001, t + o.dur);
     src.connect(f).connect(g);
-    this.out(bus, g, o.send ?? 0);
+    this.out(bus, g, o.send ?? 0, ambient);
     src.start(t, Math.random() * 0.5);
     src.stop(t + o.dur + 0.02);
   }

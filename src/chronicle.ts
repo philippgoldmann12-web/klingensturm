@@ -425,6 +425,19 @@ export class Chronicle {
     }
   }
 
+  /** Verwirft ungespeicherte Sandbox-Änderungen (Tutorial) und lädt sauber neu. */
+  reload(): void {
+    window.clearTimeout(this.saveT);
+    this.saveT = 0;
+    window.clearTimeout(this.toastTimer);
+    this.toastTimer = 0;
+    this.toastQueue = [];
+    this.toastEl.classList.remove('show');
+    this.waveHurt = false;
+    this.data = emptyData();
+    this.load();
+  }
+
   flush(): void {
     window.clearTimeout(this.saveT);
     this.saveT = 0;

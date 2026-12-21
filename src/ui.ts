@@ -54,15 +54,18 @@ export class UI {
   onHeroes: (() => void) | null = null;
   onWorlds: (() => void) | null = null;
   onTutorial: (() => void) | null = null;
+  onSettings: (() => void) | null = null;
   /** Aus dem Tutorial zurück zur Kapitelwahl */
   onChapters: (() => void) | null = null;
   /** Vom Game-Over direkt in die Schmiede */
   onRestartForge: (() => void) | null = null;
+  /** Vom Game-Over direkt eine neue Runde starten */
+  onPlayAgain: (() => void) | null = null;
   /** Runde aus der Pause heraus abbrechen */
   onQuit: (() => void) | null = null;
-  onShakeChange: ((strength: number) => void) | null = null;
-  /** Stärke des Kamerawackelns (im Pausemenü einstellbar) */
-  shakeStrength = 1;
+  /** Waffe per Klick/Tipp auf einen Hotbar-Platz ausrüsten */
+  onEquipSlot: ((index: number) => void) | null = null;
+  showDamageNumbers = true;
 
   readonly hud: HTMLDivElement;
   private root: HTMLDivElement;
@@ -165,7 +168,12 @@ export class UI {
   private lastCombo = 0;
   private bannerEl!: HTMLDivElement;
   private bannerTimer = 0;
-  private shakeBtn!: HTMLButtonElement;
+  private fpsEl!: HTMLDivElement;
+  private fpsShown = false;
+  private fpsAcc = 0;
+  private fpsFrames = 0;
+  private muteToastEl!: HTMLDivElement;
+  private muteToastTimer = 0;
 
   constructor() {
     this.root = document.createElement('div');
@@ -257,11 +265,13 @@ export class UI {
           <div class="combo-time"><div id="combo-bar"></div></div>
         </div>
         <div class="banner" id="banner"><div class="big"></div><div class="small"></div></div>
+        <div class="fps-pill hidden" id="fps-pill">-- FPS</div>
 
       </div>
 
       <div class="super-cutin" id="super-cutin"></div>
       <div class="super-slashes" id="super-slashes"></div>
+      <div class="mute-toast" id="mute-toast"></div>
 
       <div class="screen" id="screen-start">
         <h1 class="title">Klingensturm</h1>
@@ -280,6 +290,7 @@ export class UI {
             <button class="btn smith" id="btn-forge"><span class="row">${icon('ui-anvil')}Schmiede</span><small id="forge-sub">Taste F</small></button>
             <button class="btn chronicle-btn" id="btn-chronicle"><span class="row">${relicIcon('chr-book')}Chronik</span><small id="chronicle-sub">Taste C</small></button>
             <button class="btn smith tut-btn" id="btn-tutorial"><span class="row">${icon('ui-super')}Tutorial</span><small>Taste T</small></button>
+            <button class="btn smith settings-btn" id="btn-settings"><span class="row"><svg class="gi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1Z"/></svg>Einstellungen</span><small>Taste O</small></button>
           </div>
         </div>
         <div class="controls">
@@ -304,7 +315,7 @@ export class UI {
         <div class="diff-badge" id="pause-diff"></div>
         <button class="btn" id="btn-resume">Weiterspielen</button>
         <div class="pause-actions">
-          <button class="btn ghost opt" id="btn-shake"></button>
+          <button class="btn ghost opt" id="btn-pause-settings">Einstellungen · O</button>
           <button class="btn ghost opt hidden" id="btn-chapters">Kapitel wählen</button>
           <button class="btn ghost opt" id="btn-quit">Runde beenden</button>
         </div>
@@ -343,8 +354,9 @@ export class UI {
         <div class="result-grid" id="dead-stats"></div>
         <div class="dead-loot" id="dead-loot"></div>
         <div class="dead-actions">
-          <button class="btn" id="btn-restart">Zum Hauptmenü</button>
+          <button class="btn" id="btn-play-again">Nochmal spielen</button>
           <button class="btn smith" id="btn-dead-forge"><span class="row">${icon('ui-anvil')}In die Schmiede</span></button>
+          <button class="btn ghost" id="btn-restart">Zum Hauptmenü</button>
         </div>
       </div>
     `;
@@ -377,7 +389,8 @@ export class UI {
     this.comboRank = $('combo-rank');
     this.comboBar = $('combo-bar');
     this.bannerEl = $('banner');
-    this.shakeBtn = $('btn-shake');
+    this.fpsEl = $('fps-pill');
+    this.muteToastEl = $('mute-toast');
 
     this.startScreen = $('screen-start');
     this.pauseScreen = $('screen-pause');
@@ -404,13 +417,20 @@ export class UI {
     this.wpReplace = $('wp-replace');
     this.wpSlots = $('wp-slots');
     window.addEventListener(
-      'mousedown',
+      'pointerdown',
       () => {
         this.notePress();
         this.downArmed = this.armed;
       },
       true,
     );
+    this.hotbar.addEventListener('pointerdown', (e) => {
+      const slot = (e.target as HTMLElement).closest<HTMLElement>('.slot[data-slot]');
+      if (!slot) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.onEquipSlot?.(Number(slot.dataset.slot));
+    });
     window.addEventListener(
       'keydown',
       (e) => {
@@ -431,10 +451,19 @@ export class UI {
     $('btn-heroes').addEventListener('click', () => this.onHeroes?.());
     $('btn-worlds').addEventListener('click', () => this.onWorlds?.());
     $('btn-tutorial').addEventListener('click', () => this.onTutorial?.());
+    $('btn-settings').addEventListener('click', () => this.onSettings?.());
+    $('btn-pause-settings').addEventListener('click', (e) => {
+      // nicht als "Weiterspielen" werten
+      e.stopPropagation();
+      this.onSettings?.();
+    });
     $('btn-chapters').addEventListener('click', (e) => {
       // nicht als "Weiterspielen" werten
       e.stopPropagation();
       this.onChapters?.();
+    });
+    $('btn-play-again').addEventListener('click', () => {
+      if (this.canClick()) this.onPlayAgain?.();
     });
     $('btn-dead-forge').addEventListener('click', () => {
       if (this.canClick()) this.onRestartForge?.();
@@ -448,7 +477,12 @@ export class UI {
     this.diffFlavor = $('diff-flavor');
     this.buildDifficulty();
     window.addEventListener('keydown', (e) => {
-      if (this.startScreen.classList.contains('hidden') || e.repeat) return;
+      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (!this.pauseScreen.classList.contains('hidden')) {
+        if (e.code === 'KeyO') this.onSettings?.();
+        return;
+      }
+      if (this.startScreen.classList.contains('hidden')) return;
       const idx = DIFFICULTIES.indexOf(getDifficulty());
       const m = /^(?:Digit|Numpad)([1-5])$/.exec(e.code);
       if (m) this.pickDifficulty(DIFFICULTIES[Number(m[1]) - 1]);
@@ -460,22 +494,12 @@ export class UI {
       else if (e.code === 'KeyH') this.onHeroes?.();
       else if (e.code === 'KeyR') this.onWorlds?.();
       else if (e.code === 'KeyT') this.onTutorial?.();
+      else if (e.code === 'KeyO') this.onSettings?.();
     });
     // Klick irgendwo auf den Pause-Bildschirm setzt das Spiel fort
     this.pauseScreen.addEventListener('click', () => this.onResume?.());
     $('btn-restart').addEventListener('click', () => {
       if (this.canClick()) this.onRestart?.();
-    });
-    const stored = Number(readSetting('klingensturm.shake') ?? '1');
-    this.shakeStrength = [0, 0.5, 1].includes(stored) ? stored : 1;
-    this.showShakeLabel();
-    this.shakeBtn.addEventListener('click', (e) => {
-      // nicht als "Weiterspielen" werten
-      e.stopPropagation();
-      this.shakeStrength = this.shakeStrength === 1 ? 0.5 : this.shakeStrength === 0.5 ? 0 : 1;
-      writeSetting('klingensturm.shake', String(this.shakeStrength));
-      this.showShakeLabel();
-      this.onShakeChange?.(this.shakeStrength);
     });
 
     // Damage-Text-Pool
@@ -578,8 +602,87 @@ export class UI {
     tick();
   }
 
-  private showShakeLabel(): void {
-    this.shakeBtn.textContent = `Kamerawackeln: ${this.shakeStrength === 1 ? 'Voll' : this.shakeStrength > 0 ? 'Halb' : 'Aus'}`;
+  setShowFps(show: boolean): void {
+    this.fpsShown = show;
+    this.fpsEl.classList.toggle('hidden', !show);
+    if (!show) {
+      this.fpsAcc = 0;
+      this.fpsFrames = 0;
+    }
+  }
+
+  updateFps(dt: number): void {
+    if (!this.fpsShown) return;
+    this.fpsAcc += dt;
+    this.fpsFrames++;
+    if (this.fpsAcc < 0.25) return;
+    const fps = Math.round(this.fpsFrames / this.fpsAcc);
+    this.fpsAcc = 0;
+    this.fpsFrames = 0;
+    this.fpsEl.textContent = `${fps} FPS`;
+    this.fpsEl.classList.toggle('warn', fps < 45 && fps >= 25);
+    this.fpsEl.classList.toggle('low', fps < 25);
+  }
+
+  showMuteToast(muted: boolean): void {
+    this.muteToastEl.textContent = muted ? 'Ton stumm (M)' : 'Ton aktiv (M)';
+    this.muteToastEl.classList.add('show');
+    window.clearTimeout(this.muteToastTimer);
+    this.muteToastTimer = window.setTimeout(() => this.muteToastEl.classList.remove('show'), 1300);
+  }
+
+  /** Synchronisiert die Schwierigkeitsanzeige (z. B. nach Verlassen des Tutorials). */
+  syncDifficulty(): void {
+    this.pickDifficulty(getDifficulty(), false);
+  }
+
+  /** Räumt alle Kampf- und Modal-Anzeigen sauber auf (Rückkehr ins Hauptmenü ohne Neuladen). */
+  resetForMenu(): void {
+    this.showHud(false);
+    this.showPause(false);
+    this.deadScreen.classList.add('hidden');
+    this.hideLevelUp();
+    this.hideWeaponPick();
+    this.hideSuperPick();
+    this.hideBoss();
+    this.setCharge('none', 0);
+    this.setCombo(0, 0);
+    this.setLoot({});
+    this.announceEl.classList.remove('show');
+    this.bannerEl.classList.remove('show');
+    this.toast.classList.remove('show');
+    this.cutin.classList.remove('show');
+    this.slashLayer.classList.remove('show');
+    this.root.querySelector('#enemy-intro')?.classList.remove('show');
+    this.introQueue = [];
+    window.clearTimeout(this.introT);
+    window.clearTimeout(this.bannerTimer);
+    window.clearTimeout(this.announceTimer);
+    window.clearTimeout(this.toastTimer);
+    window.clearTimeout(this.cutinTimer);
+    this.root.querySelector('#btn-chapters')?.classList.add('hidden');
+    const quit = this.root.querySelector('#btn-quit');
+    if (quit) quit.textContent = 'Runde beenden';
+    this.lowhp.style.opacity = '0';
+    this.hitflash.style.opacity = '0';
+    for (const d of this.dmgPool) {
+      d.active = false;
+      d.el.style.display = 'none';
+    }
+    this.lastHp = -1;
+    this.lastHpMax = -1;
+    this.lastXp = -1;
+    this.lastXpNext = -1;
+    this.lastLevel = -1;
+    this.lastWave = -1;
+    this.lastEnemies = -1;
+    this.lastTimer = '';
+    this.lastKills = -1;
+    this.lastBossFrac = -1;
+    this.lastCombo = 0;
+    this.lastWeapons = '';
+    this.lastSuper = '';
+    document.getElementById('loot-toasts')?.replaceChildren();
   }
 
   // ------------------------------------------------------- Combo & Banner
@@ -999,6 +1102,11 @@ export class UI {
       o.style.setProperty('--sc2', hex(def.color2));
       o.querySelector('.sico')!.innerHTML = icon(def.icon);
       o.querySelector('.slbl')!.innerHTML = `<b>${def.name} ${romanRank(rank)}</b><span>${active ? 'entfesselt!' : ready ? 'BEREIT – drücke Q' : `${charge} / ${needed} Kills`}</span>`;
+    } else {
+      o.style.removeProperty('--sc');
+      o.style.removeProperty('--sc2');
+      o.querySelector('.sico')!.innerHTML = icon('ui-super');
+      o.querySelector('.slbl')!.innerHTML = `<b>Superattacke</b><span>ab Stufe ${FIRST_SUPER_LEVEL}</span>`;
     }
   }
 
@@ -1069,7 +1177,7 @@ export class UI {
         const mods = forge.list(w.id).map(modById);
         const pips = mods.map((m) => `<b style="--mc:${hex(m.color)}"></b>`).join('');
         const title = mods.length ? `${w.name} · ${mods.map((m) => m.name).join(', ')}` : w.name;
-        html += `<div class="slot ${w.cat}${active ? ' active' : ''}" title="${title}"><span class="k">${key}</span><span class="i">${icon(w.icon)}</span><span class="pips">${pips}</span></div>`;
+        html += `<div class="slot ${w.cat}${active ? ' active' : ''}" data-slot="${i}" title="${title}"><span class="k">${key}</span><span class="i">${icon(w.icon)}</span><span class="pips">${pips}</span></div>`;
       } else {
         html += `<div class="slot empty"><span class="k">${key}</span></div>`;
       }
@@ -1222,6 +1330,7 @@ export class UI {
 
   // ---------------------------------------------------------- Damage-Text
   spawnDamageText(pos: THREE.Vector3, text: string, kind: DmgKind = 'normal', enemy = 0): void {
+    if (!this.showDamageNumbers && kind !== 'label') return;
     const value = Number(text);
     const key = enemy && Number.isFinite(value) ? `${enemy}:${kind}` : '';
     if (key) {
@@ -1298,22 +1407,6 @@ export class UI {
       d.el.style.opacity = opacity.toFixed(2);
       d.el.style.transform = `translate(-50%, -50%) scale(${scale.toFixed(2)})`;
     }
-  }
-}
-
-function readSetting(key: string): string | null {
-  try {
-    return window.localStorage.getItem(key);
-  } catch {
-    return null; // z. B. in Sandbox-Iframes gesperrt
-  }
-}
-
-function writeSetting(key: string, value: string): void {
-  try {
-    window.localStorage.setItem(key, value);
-  } catch {
-    /* Einstellung gilt dann nur für diese Sitzung */
   }
 }
 

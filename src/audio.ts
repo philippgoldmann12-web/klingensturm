@@ -31,6 +31,7 @@ export interface NoiseOpts {
 export interface AudioBus {
   ctx: AudioContext;
   out: GainNode;
+  ambience: GainNode;
   reverb: GainNode;
   noise: AudioBuffer;
 }
@@ -45,23 +46,29 @@ export type SwingStyle = 'slash' | 'thrust' | 'smash' | 'sweep' | 'dual';
 export class AudioSys {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
+  private sfxGain: GainNode | null = null;
+  private ambienceGain: GainNode | null = null;
   private reverb: GainNode | null = null;
   private noiseBuf: AudioBuffer | null = null;
   private last: Record<string, number> = {};
   private pickupStep = 0;
   private pickupAt = 0;
   muted = false;
+  masterVolume = 0.85;
+  sfxVolume = 1;
+  ambienceVolume = 1;
+  private tabHidden = false;
   /** ersetzt den Klangteppich der Heide */
   ambience: ((bus: AudioBus) => void) | null = null;
 
   bus(): AudioBus | null {
     if (!this.ctx) return null;
-    return { ctx: this.ctx, out: this.master!, reverb: this.reverb!, noise: this.noiseBuf! };
+    return { ctx: this.ctx, out: this.sfxGain!, ambience: this.ambienceGain!, reverb: this.reverb!, noise: this.noiseBuf! };
   }
 
   start(): void {
     if (this.ctx) {
-      void this.ctx.resume();
+      if (!this.tabHidden) void this.ctx.resume();
       return;
     }
     const Ctor = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -77,8 +84,16 @@ export class AudioSys {
     comp.release.value = 0.16;
     comp.connect(ctx.destination);
     this.master = ctx.createGain();
-    this.master.gain.value = this.muted ? 0 : 0.55;
+    this.master.gain.value = this.muted ? 0 : this.masterVolume * 0.65;
     this.master.connect(comp);
+
+    this.sfxGain = ctx.createGain();
+    this.sfxGain.gain.value = this.sfxVolume;
+    this.sfxGain.connect(this.master);
+
+    this.ambienceGain = ctx.createGain();
+    this.ambienceGain.gain.value = this.ambienceVolume;
+    this.ambienceGain.connect(this.master);
 
     // Rausch-Buffer
     const len = Math.floor(ctx.sampleRate * 2);
@@ -99,17 +114,18 @@ export class AudioSys {
     const wet = ctx.createGain();
     wet.gain.value = 0.5;
     this.reverb = ctx.createGain();
-    this.reverb.connect(conv).connect(wet).connect(this.master);
+    this.reverb.connect(conv).connect(wet).connect(this.sfxGain);
 
     if (this.ambience) this.ambience(this.bus()!);
     else this.buildAmbience();
+    if (this.tabHidden) void ctx.suspend();
   }
 
   private buildAmbience(): void {
     const ctx = this.ctx!;
     const out = ctx.createGain();
     out.gain.value = 0.5;
-    out.connect(this.master!);
+    out.connect(this.ambienceGain!);
 
     // dunkler Pad
     const pad = ctx.createGain();
@@ -152,16 +168,64 @@ export class AudioSys {
     }
   }
 
+  /** Übernimmt alle Lautstärken aus den Einstellungen (auch bevor Audio gestartet ist). */
+  setVolumes(master: number, sfx: number, ambience: number, muted: boolean): void {
+    this.masterVolume = Math.max(0, Math.min(1, master));
+    this.sfxVolume = Math.max(0, Math.min(1, sfx));
+    this.ambienceVolume = Math.max(0, Math.min(1, ambience));
+    this.muted = muted;
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    this.master?.gain.setTargetAtTime(this.muted ? 0 : this.masterVolume * 0.65, t, 0.04);
+    this.sfxGain?.gain.setTargetAtTime(this.sfxVolume, t, 0.04);
+    this.ambienceGain?.gain.setTargetAtTime(this.ambienceVolume, t, 0.04);
+  }
+
   setMuted(muted: boolean): void {
     this.muted = muted;
     if (this.ctx && this.master) {
-      this.master.gain.setTargetAtTime(muted ? 0 : 0.55, this.ctx.currentTime, 0.05);
+      this.master.gain.setTargetAtTime(muted ? 0 : this.masterVolume * 0.65, this.ctx.currentTime, 0.05);
     }
   }
 
   toggleMute(): boolean {
     this.setMuted(!this.muted);
     return this.muted;
+  }
+
+  /** Bei verstecktem Tab pausiert der Ton, ohne die Stummschaltung zu verändern. */
+  setTabHidden(hidden: boolean): void {
+    this.tabHidden = hidden;
+    if (!this.ctx) return;
+    if (hidden && this.ctx.state === 'running') void this.ctx.suspend();
+    else if (!hidden && this.ctx.state === 'suspended') void this.ctx.resume();
+  }
+
+  /** Beispielton für den Effekte-Regler in den Einstellungen. */
+  previewSfx(): void {
+    this.start();
+    if (this.muted) return;
+    this.tone({ freq: 659.25, to: 880, dur: 0.14, vol: 0.1, type: 'triangle', send: 0.35 });
+    this.tone({ freq: 1318.5, dur: 0.24, vol: 0.06, delay: 0.06, send: 0.5 });
+  }
+
+  /** Beispielton über den Ambiente-Bus, damit man seine Lautstärke direkt hört. */
+  previewAmbience(): void {
+    this.start();
+    if (!this.ctx || !this.ambienceGain || this.muted) return;
+    const t = this.ctx.currentTime;
+    for (const [i, f] of [220, 329.63, 440].entries()) {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = i === 0 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(f, t);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.05, t + 0.09);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.48);
+      osc.connect(g).connect(this.ambienceGain);
+      osc.start(t);
+      osc.stop(t + 0.5);
+    }
   }
 
   // ------------------------------------------------------- Bausteine
@@ -176,7 +240,7 @@ export class AudioSys {
   }
 
   private out(g: GainNode, send: number): void {
-    g.connect(this.master!);
+    g.connect(this.sfxGain!);
     if (send > 0 && this.reverb) {
       const s = this.ctx!.createGain();
       s.gain.value = send;

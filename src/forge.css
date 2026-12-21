@@ -874,6 +874,66 @@
   }
 }
 
+@media (max-width: 760px) {
+  .smithy {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: calc(10px + env(safe-area-inset-top, 0px)) 12px calc(18px + env(safe-area-inset-bottom, 0px));
+    overflow-y: auto;
+  }
+  .sm-top {
+    flex: none;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .sm-wallet {
+    width: 100%;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    padding-bottom: 2px;
+    scrollbar-width: none;
+  }
+  .sm-list {
+    flex: none;
+    max-height: 195px;
+    min-width: 0;
+  }
+  .sm-stage {
+    flex: none;
+    height: 155px;
+  }
+  .sm-detail {
+    flex: none;
+    min-width: 0;
+    overflow: visible;
+  }
+  .sm-loadout {
+    flex: none;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .sm-loadout button {
+    flex: 1 1 140px;
+    min-width: 0;
+  }
+  body.touch-ui .smithy kbd {
+    display: none;
+  }
+}
+
+@media (max-height: 480px) {
+  .smithy {
+    grid-template-columns: 195px minmax(0, 1fr) 265px;
+    gap: 8px;
+    padding: 8px 10px;
+  }
+  .sm-wallet {
+    display: none;
+  }
+}
+
 /* ============================================================ Karte: Kristalladern */
 .ore-layer {
   position: fixed;
@@ -1091,6 +1151,30 @@
   border-radius: 4px;
   padding: 1px 5px;
   margin-left: 5px;
+}
+
+body.touch-ui .mine-abort kbd {
+  display: none;
+}
+
+@media (max-width: 680px), (max-height: 460px) {
+  .mine-head {
+    top: calc(10px + env(safe-area-inset-top, 0px));
+    max-width: calc(100vw - 130px);
+  }
+  .mine-title {
+    font-size: 20px;
+  }
+  .mine-hint {
+    bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+    font-size: 11.5px;
+    padding: 0 12px;
+  }
+  .mine-abort {
+    top: calc(10px + env(safe-area-inset-top, 0px));
+    right: calc(10px + env(safe-area-inset-right, 0px));
+    padding: 10px 14px;
+  }
 }
 
 .mine-float {

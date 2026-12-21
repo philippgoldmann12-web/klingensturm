@@ -122,6 +122,15 @@ export class RealmRuntime {
     this.introT = 0;
   }
 
+  /** Vor einer neuen Runde: Schauplatz-Intro und Ereignis-Takt zurücksetzen. */
+  reset(): void {
+    this.stop();
+    this.introShown = false;
+    if (this.rules) this.next = this.rules.first;
+    this.introEl?.classList.remove('show');
+    this.meterEl?.classList.remove('show');
+  }
+
   /** Für die Cheat-Konsole: das Weltereignis sofort auslösen. */
   triggerEvent(): string {
     if (!this.rules) return `In der ${this.def.name} gibt es keine Ereignisse. Wechsle mit: welt glut | frost | moor`;

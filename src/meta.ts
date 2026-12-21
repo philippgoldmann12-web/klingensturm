@@ -167,6 +167,14 @@ export class Meta {
     }
   }
 
+  /** Verwirft ungespeicherte Sandbox-Änderungen (z. B. nach Tutorial) und lädt neu. */
+  reload(): void {
+    window.clearTimeout(this.saveT);
+    this.saveT = 0;
+    this.data = empty();
+    this.load();
+  }
+
   /** Sofort schreiben */
   flush(): void {
     window.clearTimeout(this.saveT);

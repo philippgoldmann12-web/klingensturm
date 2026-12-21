@@ -218,12 +218,38 @@ body.in-tutorial #hud-hints {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 14px;
+  gap: 6px 12px;
   margin-top: 13px;
   padding-top: 9px;
   font-size: 10.5px;
   color: rgba(214, 205, 186, 0.6);
   border-top: 1px solid rgba(232, 195, 122, 0.14);
+  pointer-events: auto;
+}
+
+.tp-foot button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: none;
+  border: 0;
+  padding: 2px 4px;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+body.touch-ui .tp-foot button {
+  padding: 6px 12px;
+  border-radius: 7px;
+  border: 1px solid rgba(111, 231, 200, 0.45);
+  background: rgba(111, 231, 200, 0.12);
+}
+
+body.touch-ui .tp-foot .tp-esc,
+body.touch-ui .tp-foot kbd,
+body.touch-ui .tp-keys {
+  display: none;
 }
 
 .tp-next {
@@ -385,6 +411,8 @@ body.in-tutorial #hud-hints {
 .screen.tut-welcome {
   background: radial-gradient(ellipse at 50% 40%, rgba(10, 13, 20, 0.9), rgba(4, 5, 9, 0.97) 75%);
   z-index: 60;
+  overflow-y: auto;
+  justify-content: safe center;
 }
 
 .tut-screen .ts-title {
@@ -403,6 +431,54 @@ body.in-tutorial #hud-hints {
 @media (max-width: 1000px) {
   .ts-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .ts-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+    margin: 14px 0;
+  }
+  .ts-card {
+    min-height: 92px;
+    padding: 12px 6px 8px;
+  }
+}
+
+body.touch-ui .tut-panel:not(.wide):not(.modal) {
+  left: calc(12px + env(safe-area-inset-left, 0px));
+  top: calc(64px + env(safe-area-inset-top, 0px));
+  translate: 0 0;
+  width: min(296px, calc(100vw - 24px));
+  padding: 10px 12px;
+}
+
+@media (max-height: 680px) {
+  .screen.tut-screen {
+    padding: 14px 18px;
+  }
+  .tut-screen .ts-title {
+    font-size: 28px;
+    margin-top: 4px;
+  }
+  .ts-grid {
+    gap: 7px;
+    margin: 12px 0;
+  }
+  .ts-card {
+    min-height: 88px;
+    padding: 10px 6px 8px;
+    gap: 4px;
+  }
+  .ts-card i,
+  .ts-card i svg {
+    width: 24px;
+    height: 24px;
+  }
+  .ts-card small {
+    font-size: 9.5px;
+    line-height: 1.2;
   }
 }
 

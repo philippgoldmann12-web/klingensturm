@@ -62,7 +62,7 @@ export class WorldScreen {
     stage.addEventListener('pointercancel', release);
 
     window.addEventListener('keydown', (e) => {
-      if (!this.isOpen || e.repeat || this.leaving) return;
+      if (!this.isOpen || e.repeat || this.leaving || e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.code === 'Escape') this.close();
       else if (e.code === 'ArrowLeft' || e.code === 'ArrowUp' || e.code === 'KeyA') this.step(-1);
       else if (e.code === 'ArrowRight' || e.code === 'ArrowDown' || e.code === 'KeyD') this.step(1);

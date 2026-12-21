@@ -53,9 +53,30 @@ Danach führt ein **Menü-Rundgang** durch Schwierigkeitswahl, Helden, Welten, S
 | `1` `2` `3` / Klick | Upgrade-Karte bei Stufenaufstieg wählen |
 | `E` | Kristallader abbauen / Sonderbaum fällen / Ort auf der Karte nutzen |
 | `R` | Fähigkeit des gewählten Helden |
-| `H` `R` `F` `C` `T` (Startmenü) | Helden · Welten · Schmiede · Chronik · Tutorial |
-| `Esc` / `P` | Pause (Klick auf den Pause-Bildschirm setzt fort, dort auch die Stärke des Kamerawackelns) |
-| `M` | Ton stumm schalten |
+| `H` `R` `F` `C` `T` `O` (Startmenü) | Helden · Welten · Schmiede · Chronik · Tutorial · Einstellungen |
+| `Esc` / `P` | Pause (Klick auf den Pause-Bildschirm setzt fort, `O` öffnet die Einstellungen) |
+| `M` | Ton stumm schalten (wird gespeichert) |
+
+## Smartphone & Touch
+
+Auf Handys und Tablets schaltet Klingensturm automatisch in den **Touch-Modus** (Hoch- und Querformat, ohne Pointer-Lock):
+
+- **Links:** virtueller Analog-Stick zum Bewegen (richtet sich am Daumendruck aus).
+- **Mitte / Rechts wischen:** Kamera drehen – auch während du die **Fernkampf-** oder **Nahkampf-Taste** gedrückt hältst, um direkt zu zielen.
+- **Aktions-Tasten rechts:** Nahkampf (Tippen = Kombo, Halten = Spezialangriff), Fernkampf (Halten & Loslassen), Ausweichen, Heldenfähigkeit, Superattacke sowie ein Kontext-Knopf zum **Sammeln / Öffnen**.
+- **Waffenwechsel & Pause:** Hotbar-Plätze sind direkt antippbar; oben links sitzt ein eigener Pause-Knopf.
+- **Minispiele & Menüs:** Erzabbau, Holzfällen, Schmiede, Heldenhalle, Welten, Chronik, Tutorial und Einstellungen sind für Touch und kleine Bildschirme angepasst.
+
+## Einstellungen
+
+Über **Einstellungen** im Hauptmenü oder Pausenmenü (Taste `O`) lassen sich alle Optionen dauerhaft anpassen – alle Änderungen wirken sofort:
+
+- **Klang:** Ton ein/aus (`M`), getrennte Regler für Gesamt-, Effekte- und Ambiente-Lautstärke mit Beispielton beim Loslassen. Beim Tab-Wechsel pausiert der Ton automatisch.
+- **Steuerung & Kamera:** Mausempfindlichkeit (0,4× bis 2,5×), Sichtfeld / FOV (50° bis 85°) und Kamerawackeln (Aus / Halb / Voll).
+- **Grafik & Anzeige:** Grafikqualität (Niedrig / Mittel / Hoch – regelt Auflösung, Schatten und Bloom zur Laufzeit), Schadenszahlen an/aus sowie eine optionale FPS-Anzeige oben rechts.
+- **Standardwerte:** setzt alle Optionen mit einem Klick zurück.
+
+Nach dem Tod oder Abbruch geht es ohne Neuladen der Seite direkt ins Hauptmenü, in die Schmiede oder per *Nochmal spielen* sofort in die nächste Runde.
 
 ## Kampfgefühl
 

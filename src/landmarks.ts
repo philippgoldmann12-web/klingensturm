@@ -236,7 +236,7 @@ export class LandmarkManager {
     this.modal.className = 'screen lm-modal hidden';
     document.body.appendChild(this.modal);
 
-    window.addEventListener('mousedown', () => (this.pressArmed = this.modalArmed), true);
+    window.addEventListener('pointerdown', () => (this.pressArmed = this.modalArmed), true);
     window.addEventListener('keydown', (e) => {
       // die Cheat-Konsole kann darüber liegen
       if (!this.modalOpen || !this.modalArmed || e.repeat || this.game.state !== 'relicpick') return;

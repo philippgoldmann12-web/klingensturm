@@ -1,3 +1,5 @@
+import { Music } from './music/score';
+import { currentWorld } from './worlds/defs';
 import { playMotif, type Motif } from './arsenalAudio';
 
 export interface ToneOpts {
@@ -57,6 +59,8 @@ export class AudioSys {
   masterVolume = 0.85;
   sfxVolume = 1;
   ambienceVolume = 1;
+  private musicVolume = .7;
+  music: Music | null = null;
   private tabHidden = false;
   /** ersetzt den Klangteppich der Heide */
   ambience: ((bus: AudioBus) => void) | null = null;
@@ -116,6 +120,7 @@ export class AudioSys {
     this.reverb = ctx.createGain();
     this.reverb.connect(conv).connect(wet).connect(this.sfxGain);
 
+    this.music = new Music(ctx, this.master, this.reverb, buf, currentWorld(), this.musicVolume);
     if (this.ambience) this.ambience(this.bus()!);
     else this.buildAmbience();
     if (this.tabHidden) void ctx.suspend();
@@ -169,9 +174,11 @@ export class AudioSys {
   }
 
   /** Übernimmt alle Lautstärken aus den Einstellungen (auch bevor Audio gestartet ist). */
-  setVolumes(master: number, sfx: number, ambience: number, muted: boolean): void {
+  setVolumes(master: number, sfx: number, ambience: number, music: number, muted: boolean): void {
     this.masterVolume = Math.max(0, Math.min(1, master));
     this.sfxVolume = Math.max(0, Math.min(1, sfx));
+    this.musicVolume = music;
+    this.music?.setLevel(music);
     this.ambienceVolume = Math.max(0, Math.min(1, ambience));
     this.muted = muted;
     if (!this.ctx) return;
@@ -226,6 +233,54 @@ export class AudioSys {
       osc.start(t);
       osc.stop(t + 0.5);
     }
+  }
+
+  private rainGain: GainNode | null = null;
+  private rainLevel = 0;
+
+  /** Regenrauschen (0 = trocken): dumpfes Prasseln am Boden, helles Zischen darüber */
+  setRain(level: number): void {
+    if (Math.abs(level - this.rainLevel) < 0.02 && (level > 0 || this.rainLevel === 0)) return;
+    const ctx = this.ctx;
+    if (!ctx || !this.noiseBuf || !this.ambienceGain) return;
+    this.rainLevel = level;
+    if (!this.rainGain) {
+      this.rainGain = ctx.createGain();
+      this.rainGain.gain.value = 0;
+      this.rainGain.connect(this.ambienceGain);
+      for (const [type, freq, q, vol, rate] of [
+        ['lowpass', 900, 0.4, 0.05, 1],
+        ['bandpass', 3200, 0.5, 0.032, 0.83],
+        ['highpass', 6500, 0.4, 0.012, 1.21],
+      ] as [BiquadFilterType, number, number, number, number][]) {
+        const src = ctx.createBufferSource();
+        src.buffer = this.noiseBuf;
+        src.loop = true;
+        src.playbackRate.value = rate;
+        const f = ctx.createBiquadFilter();
+        f.type = type;
+        f.frequency.value = freq;
+        f.Q.value = q;
+        const g = ctx.createGain();
+        g.gain.value = vol;
+        src.connect(f).connect(g).connect(this.rainGain);
+        src.start(0, Math.random());
+      }
+    }
+    this.rainGain.gain.setTargetAtTime(Math.pow(level, 0.8), ctx.currentTime, 0.5);
+  }
+
+  /** Donner: nah mit hartem Krachen, fern nur ein rollendes Grollen */
+  skyThunder(delay: number, strength: number): void {
+    if (!this.gate('skyThunder', 1)) return;
+    const k = this.vary(0.12);
+    if (strength > 0.4) {
+      this.noise({ dur: 0.5, vol: 0.34 * strength, freq: 3800 * k, to: 300, q: 0.5, delay, send: 0.6 });
+      this.noise({ dur: 0.22, vol: 0.22 * strength, freq: 2400 * k, to: 500, q: 0.8, type: 'bandpass', delay: delay + 0.09, send: 0.6 });
+    }
+    this.noise({ dur: 2.8, vol: 0.42 * strength, freq: 190 * k, peak: 260, to: 60, q: 0.6, attack: 0.12, delay: delay + 0.05, send: 0.7 });
+    this.noise({ dur: 2.2, vol: 0.24 * strength, freq: 120 * k, peak: 210, to: 60, q: 0.8, attack: 0.5, delay: delay + 0.9, send: 0.7 });
+    this.tone({ freq: 58 * k, to: 28, dur: 1.6, vol: 0.2 * strength, delay: delay + 0.03, send: 0.3 });
   }
 
   // ------------------------------------------------------- Bausteine
@@ -759,6 +814,7 @@ export class AudioSys {
 
   /** Auslösen: Sog nach oben, Machtakkord, Tiefbass-Einschlag + Farbe der Attacke */
   superActivate(kind: string): void {
+    this.music?.accent();
     this.noise({ dur: 0.62, vol: 0.32, freq: 250, peak: 6500, to: 5000, q: 1.4, type: 'bandpass', attack: 0.5, send: 0.4 });
     this.tone({ freq: 40, to: 160, dur: 0.6, vol: 0.18, type: 'sawtooth', attack: 0.45 });
     // Machtakkord (Quinte + Oktave, leicht verstimmt)

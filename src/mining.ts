@@ -4,7 +4,9 @@ import { icon } from './icons';
 import { material } from './meta';
 import { Minigame } from './minigame';
 import { TAU, clamp, lerp } from './math';
-import { rock } from './models';
+import { boulderGeometry } from './flora';
+import { reflective } from './render/shared';
+import { detailed } from './world';
 
 /**
  * Das Abbau-Minispiel: Erzbrocken mit der Spitzhacke anschlagen, bis der
@@ -42,7 +44,7 @@ function crystalGeometry(radius: number, height: number): THREE.BufferGeometry {
 
 /** Büschel aus einem großen und mehreren kleinen Kristallen. */
 export function crystalCluster(color: number, emissive: number): THREE.Group {
-  const mat = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: emissive, roughness: 0.18, metalness: 0.25, flatShading: true });
+  const mat = reflective(new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: emissive, roughness: 0.12, metalness: 0.3, flatShading: true }), 1.3);
   const group = new THREE.Group();
   const parts: [number, number, number, number, number, number][] = [
     // Radius, Höhe, x, z, Neigung x, Neigung z
@@ -136,7 +138,7 @@ export class Mining extends Minigame {
     this.camera.lookAt(0, 0.34, 0);
     this.camera.updateMatrixWorld();
 
-    const pedestal = new THREE.Mesh(rock(1.7, 7, 0.2), new THREE.MeshStandardMaterial({ color: 0x2e2a34, roughness: 0.95, flatShading: true }));
+    const pedestal = new THREE.Mesh(boulderGeometry(7).scale(1.75, 1.75, 1.75), detailed(new THREE.MeshStandardMaterial({ color: 0x4a4454, roughness: 0.95 }), 0.42, 1, 1));
     pedestal.scale.set(1.3, 0.5, 0.9);
     pedestal.position.set(0, -1.85, -0.2);
     this.stage.add(pedestal);
@@ -213,8 +215,10 @@ export class Mining extends Minigame {
     this.shardMats.push(speck);
     LAYOUT.forEach(([x, y, z], i) => {
       const hard = hp[i] === 3;
-      const mat = new THREE.MeshStandardMaterial({ color: hard ? 0x4a4250 : hp[i] === 1 ? 0x8a766a : 0x665a62, roughness: 0.82, metalness: 0.15, flatShading: true });
-      const mesh = new THREE.Mesh(rock(0.6 + Math.random() * 0.06, Math.floor(Math.random() * 90), 0.2), mat);
+      // harte Brocken: dunkel und metallisch, mürbe: heller Sandstein
+      const mat = detailed(new THREE.MeshStandardMaterial({ color: hard ? 0x625a70 : hp[i] === 1 ? 0xc09c80 : 0x8e7e88, roughness: hard ? 0.6 : 0.88, metalness: hard ? 0.35 : 0.05 }), 0.8, 1, 1.1);
+      const size = 0.68 + Math.random() * 0.06;
+      const mesh = new THREE.Mesh(boulderGeometry(3 + Math.floor(Math.random() * 90)).scale(size, size, size), mat);
       mesh.position.set(x, y, z);
       mesh.rotation.set(Math.random() * TAU, Math.random() * TAU, Math.random() * TAU);
       this.stage.add(mesh);

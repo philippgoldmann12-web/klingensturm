@@ -1,14 +1,19 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Game } from '../game';
-import { installAtmosphericFog } from '../fog';
+import { setFog } from '../fog';
+import { boulderGeometry, firCrown, firTrunk, foliageMaterial, plantMesh, type Plant } from '../flora';
 import { Grass } from '../grass';
 import { clamp, damp, smoothstep, TAU } from '../math';
 import { fbm, mulberry32 } from '../noise';
+import { lightField } from '../render/lightField';
+import { makeLook, type Look } from '../render/look';
+import { buildRidge } from '../render/ridge';
+import { NO_RIM_GLOSS, reflective } from '../render/shared';
 import { makeFlame } from '../scenery';
 import { makeGlowTexture, makeTerrainDetail } from '../textures';
 import { lightPillar } from '../vfx/magic';
-import { addWorldDetail, jitterGeometry, PLAY_RADIUS } from '../world';
+import { addWorldDetail, jitterGeometry, PLAY_RADIUS, TERRAIN_SIZE } from '../world';
 import {
   arenaFloor,
   buildTerrain,
@@ -16,11 +21,10 @@ import {
   Landscape,
   LiquidField,
   liquidGeometry,
+  liquidTexture,
   makeField,
   makeLights,
-  makeRidge,
   makeWorldSky,
-  paint,
   pillarRing,
   scatter,
   SHADER_NOISE,
@@ -36,6 +40,41 @@ import type { RealmSound } from './sound';
 const SUN = new THREE.Vector3(0.5, 0.46, -0.73).normalize();
 const FOG = new THREE.Color(0x4a6a9c);
 const STORM_FOG = new THREE.Color(0x9fb4d4);
+const LOOK: Look = makeLook({
+  sunDir: SUN,
+  shaft: new THREE.Color(0x9cc8ff),
+  shaftPower: 0.5,
+  shaftFall: 0.05,
+  rays: new THREE.Color(0xbfdcff),
+  raysPower: 0.35,
+  aoTint: new THREE.Color(0x0c1c40),
+  gain: new THREE.Vector3(0.985, 1, 1.02),
+  wetBase: 0.3,
+});
+
+/** Eisflächen spiegeln, wo kein Schnee darüberweht (dasselbe Rauschen wie im Eis-Material). */
+const ICE_WET = /* glsl */ `
+  uniform sampler2D tLiquid;
+  ${SHADER_NOISE}
+  float wetMask(vec3 p, out vec3 n) {
+    float wet = 0.0;
+    vec2 g = vec2(wNoise(p.xz * 1.6), wNoise(p.xz * 1.6 + 31.0)) - 0.5;
+    n = normalize(vec3(g.x * 0.03, 1.0, g.y * 0.03));
+    float r = length(p.xz);
+    if (r < 17.4 && abs(p.y - 0.03) < 0.045) {
+      float frost = smoothstep(0.5, 0.78, wFbm(p.xz * 0.23 + 2.0) + smoothstep(8.0, 16.0, r) * 0.18);
+      wet = 0.5 * (1.0 - frost) * (1.0 - smoothstep(15.0, 17.2, r));
+    } else {
+      vec2 s = texture(tLiquid, p.xz / ${TERRAIN_SIZE.toFixed(1)} + 0.5).rg;
+      if (s.x < 0.0 && abs(p.y - s.y) < 0.09) {
+        vec2 iw = vec2(wNoise(p.xz * 0.3), wNoise(p.xz * 0.3 + 8.0)) - 0.5;
+        float drift = smoothstep(0.56, 0.74, wFbm(p.xz * 0.09 + iw * 0.5 + 3.0) + smoothstep(-1.4, 0.0, s.x) * 0.3);
+        wet = (1.0 - drift) * smoothstep(0.0, -0.5, s.x);
+      }
+    }
+    return wet;
+  }`;
+
 /** Reichweite der Wärme */
 const WARM = 7.5;
 
@@ -136,30 +175,6 @@ export function colossusGeometry(): THREE.BufferGeometry {
   return jitterGeometry(geo, 0.22, 15, 0.9);
 }
 
-/** Verschneite Tanne aus einem Stück (Vertexfarben). */
-export function snowPineGeometry(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  const trunk = new THREE.CylinderGeometry(0.16, 0.36, 2.4, 6);
-  trunk.translate(0, 1.2, 0);
-  parts.push(paint(trunk, (c) => c.setHex(0x2a2430)));
-  const layers = [
-    [1.75, 2.3, 1.9],
-    [1.42, 2.1, 3.15],
-    [1.08, 1.9, 4.3],
-    [0.72, 1.7, 5.35],
-  ];
-  layers.forEach(([r, h, y], i) => {
-    const green = new THREE.ConeGeometry(r, h, 9, 2);
-    green.translate(0, y + h * 0.1, 0);
-    parts.push(paint(jitterGeometry(green, 0.2, 5 + i, 1.6), (c, _x, py) => c.setHex(0x0e3438).lerp(new THREE.Color(0x1c5a58), clamp((py - y) / h + 0.4, 0, 1))));
-    // Schneehaube: etwas steiler und höher angesetzt, mit ausgefranstem Saum
-    const cap = new THREE.ConeGeometry(r * 0.72, h * 0.66, 9, 2);
-    cap.translate(0, y + h * 0.33, 0);
-    parts.push(paint(jitterGeometry(cap, 0.24, 25 + i, 2.2), (c, x, py, z) => c.setHex(0xbccbe6).multiplyScalar(0.85 + fbm(x * 3, z * 3 + py, 2, 6) * 0.35)));
-  });
-  return mergeGeometries(parts)!;
-}
-
 export function iceClusterGeometry(seed: number): THREE.BufferGeometry {
   const rng = mulberry32(seed);
   const parts: THREE.BufferGeometry[] = [];
@@ -205,8 +220,8 @@ export class FrostRealm implements Realm {
     const rng = mulberry32(8080);
     const detail = makeTerrainDetail();
 
-    installAtmosphericFog(SUN, new THREE.Color(0x9fc8ee));
-    const fog = new THREE.FogExp2(FOG.getHex(), 0.0034);
+    setFog(SUN, new THREE.Color(0x9fc8ee), 0.012, 0.1, 0.45);
+    const fog = new THREE.FogExp2(FOG.getHex(), 0.0026);
     scene.fog = fog;
     scene.background = FOG.clone();
 
@@ -277,13 +292,13 @@ export class FrostRealm implements Realm {
     this.buildColossus(host, placed);
     for (const s of scatter(rng, 34, 24, 128, placed, 2.2, (x, z) => land.liquid.sdf(x, z) > -1 || rng() < 0.3)) this.crystals.push(s);
     this.buildProps(host, rng, detail.detail, placed);
-    makeRidge(scene, land, { peak: 190, lift: 20, rock: 0x141c3a, lit: 0x3a5080, cap: 0xcfdcf6, capFrom: 66, capTo: 120, seed: 2100, sharp: 2 });
+    buildRidge(scene, { base: (x, z) => land.bed(x, z), peak: 150, lift: 12, rock: 0x141c3a, lit: 0x4a608c, cap: 0xd4e0fa, capFrom: 12, capTo: 46, seed: 2100, sharp: 1.8, foot: 0x9cb0d4, footTo: 50 });
 
     const field = makeField(land, (x, z, h, slope, sdf) => {
       const patch = smoothstep(0.55, 0.72, fbm(x * 0.05 + 7, z * 0.05 - 3, 3, 909));
       return patch * smoothstep(0.5, 2.5, sdf) * (1 - smoothstep(0.35, 0.7, slope)) * (1 - smoothstep(9, 13, h));
     });
-    const grass = new Grass(scene, field, SUN, { baseA: 0x1c2a44, baseB: 0x344662, tipA: 0x8298b8, tipB: 0xb0c0d8, dry: 0x9a8c70, height: 0.75 });
+    const grass = new Grass(scene, field, { baseA: 0x1c2a44, baseB: 0x344662, tipA: 0x8298b8, tipB: 0xb0c0d8, dry: 0x9a8c70, height: 0.75 });
     const snow = new Weather(scene, field, { count: 2600, box: 46, height: 15, rise: -1.3, windX: 1.2, windZ: 0.5, size: [0.03, 0.1], colorA: 0xc8dcff, colorB: 0xffffff, alpha: 0.8, swirl: 0.75 });
     const gusts = new Weather(scene, field, { count: 2400, box: 34, height: 6, rise: -0.9, windX: 15, windZ: 5, size: [0.06, 0.17], colorA: 0xbcd0f0, colorB: 0xffffff, alpha: 0, swirl: 0.3 });
     gusts.streak = 1;
@@ -293,8 +308,12 @@ export class FrostRealm implements Realm {
     let t = 0;
     const liquid = land.liquid;
     const skyU = (sky.material as THREE.ShaderMaterial).uniforms;
+    LOOK.wet = ICE_WET;
+    LOOK.wetUniforms = { tLiquid: { value: liquidTexture(land) } };
     return {
       field,
+      look: LOOK,
+      sky,
       blocked: (x, z, r) =>
         this.crystals.some((c) => (c.x - x) ** 2 + (c.z - z) ** 2 < (r + 0.8) ** 2) ||
         this.fires.some((f) => (f.x - x) ** 2 + (f.z - z) ** 2 < (r + 1.6) ** 2) ||
@@ -307,7 +326,7 @@ export class FrostRealm implements Realm {
         grass.update(dt, focus, focus);
         const s = this.storm.value;
         // Sturm: Sicht zu, Himmel stumpf, Wind quer durchs Bild
-        fog.density = 0.0034 + s * 0.0125;
+        fog.density = 0.0026 + s * 0.0133;
         fog.color.copy(FOG).lerp(STORM_FOG, s * 0.5);
         (scene.background as THREE.Color).copy(fog.color);
         skyU.aurora.value = 1.35 * (1 - s);
@@ -339,7 +358,7 @@ export class FrostRealm implements Realm {
 
   private buildIce(scene: THREE.Scene): void {
     const geo = liquidGeometry(this.land, 1);
-    const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.16, metalness: 0.12 });
+    const mat = reflective(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.16, metalness: 0.12 }), 0.5);
     mat.onBeforeCompile = (sh) => {
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', '#include <common>\nattribute float aSdf;\nvarying float vSdf;\nvarying vec3 vIW;')
@@ -362,6 +381,7 @@ export class FrostRealm implements Realm {
           diffuseColor.rgb = mix(ice, vec3(0.34, 0.44, 0.62), drift);`,
         )
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.85, drift);')
+        .replace('#include <lights_fragment_begin>', NO_RIM_GLOSS)
         .replace(
           '#include <emissivemap_fragment>',
           /* glsl */ `#include <emissivemap_fragment>
@@ -393,7 +413,7 @@ export class FrostRealm implements Realm {
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.3, 0.4, 0.58), frostN * 0.8);
       `,
     });
-    const ice = new THREE.MeshStandardMaterial({ color: 0x9cc4ec, roughness: 0.14, metalness: 0.2, emissive: 0x0a2440, flatShading: true });
+    const ice = reflective(new THREE.MeshStandardMaterial({ color: 0x9cc4ec, roughness: 0.14, metalness: 0.2, emissive: 0x0a2440, flatShading: true }), 1.3);
     addWorldDetail(ice, detail, { scale: 0.3, strength: 0.3, camFade: 2.6 });
     const geo = mergeGeometries([new THREE.CylinderGeometry(0.34, 0.66, 0.82, 6).translate(0, 0.41, 0), new THREE.CylinderGeometry(0, 0.34, 0.18, 6).translate(0, 0.91, 0)])!.toNonIndexed();
     geo.computeVertexNormals();
@@ -414,6 +434,7 @@ export class FrostRealm implements Realm {
     glow.position.set(x, y + 0.7, z);
     glow.scale.setScalar(4.6);
     scene.add(flame, glow);
+    lightField.add(x, y + 0.9, z, 0xff8a40, 10 + size * 2, 2.6 * size, 1);
     return glow;
   }
 
@@ -500,7 +521,7 @@ export class FrostRealm implements Realm {
     placed.push({ x, z, r: 9 });
     // Eiszacken, die ihn halten
     const rng = mulberry32(61);
-    const ice = new THREE.MeshStandardMaterial({ color: 0x8cc0ec, roughness: 0.1, metalness: 0.25, emissive: 0x0e3050, flatShading: true });
+    const ice = reflective(new THREE.MeshStandardMaterial({ color: 0x8cc0ec, roughness: 0.1, metalness: 0.25, emissive: 0x0e3050, flatShading: true }), 1.3);
     const spikes: Inst[] = [];
     for (let i = 0; i < 14; i++) {
       const a = (i / 14) * TAU;
@@ -519,20 +540,25 @@ export class FrostRealm implements Realm {
     const forest = (x: number, z: number) => smoothstep(0.42, 0.62, fbm(x * 0.02 + 5, z * 0.02 - 9, 3, 1234));
 
     // ---- Tannen
-    const pineMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, flatShading: true });
-    addWorldDetail(pineMat, detail, { scale: 0.6, strength: 0.35, sway: 0.0035, instFade: 2.6, camFade: 5 });
-    const pines: Inst[] = [];
+    const pines: Plant[][] = [[], [], []];
+    const trunks: Plant[] = [];
     for (const s of scatter(rng, 340, 27, PLAY_RADIUS + 16, placed, 1.7, (x, z) => dry(2)(x, z) && rng() < 0.1 + forest(x, z) * 0.9)) {
       const k = 0.75 + rng() * 0.85;
       const y = land.walk(s.x, s.z) - 0.15;
-      pines.push({ x: s.x, y, z: s.z, sx: k, sy: k * (0.9 + rng() * 0.25), sz: k, ry: rng() * TAU, rx: (rng() - 0.5) * 0.08, rz: (rng() - 0.5) * 0.08 });
+      const base = { x: s.x, y, z: s.z, s: k, sy: 0.92 + rng() * 0.2, ry: rng() * TAU, rx: (rng() - 0.5) * 0.08, rz: (rng() - 0.5) * 0.08 };
+      pines[Math.floor(rng() * 3)].push({ ...base, color: rng() < 0.5 ? 0x1e5a64 : 0x2a6a66, k: 0.8 + rng() * 0.4 });
+      trunks.push({ ...base, color: 0x3a3240 });
       host.addCollider(s.x, s.z, 0.5 * k + 0.15, y - 1, y + 2.4 * k);
       host.addCollider(s.x, s.z, 1.3 * k, y + 1.2 * k, y + 6.6 * k, true);
     }
-    instanced(scene, snowPineGeometry(), pineMat, pines);
+    const fir = foliageMaterial({ kind: 'fir', sunColor: 0x9cc4ff, glow: 0.35, sway: 0.0035, flutter: 0.018, fade: { y: 3.9, r: 3 }, near: 5, snow: 1 });
+    pines.forEach((list, v) => plantMesh(scene, firCrown(v), fir, list));
+    const bark = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1 });
+    addWorldDetail(bark, detail, { scale: 0.7, strength: 0.9, moss: 0.7, mossColor: 0x8ea4cc, camFade: 2.4, stretch: 0.3, bump: 1, trunkFade: { y: 3.9, r: 3 } });
+    plantMesh(scene, firTrunk(), { mat: bark }, trunks);
 
     // ---- Eisdorne
-    const ice = new THREE.MeshStandardMaterial({ color: 0x8ec8f4, roughness: 0.08, metalness: 0.3, emissive: 0x0c3458, flatShading: true });
+    const ice = reflective(new THREE.MeshStandardMaterial({ color: 0x8ec8f4, roughness: 0.08, metalness: 0.3, emissive: 0x0c3458, flatShading: true }), 1.4);
     addWorldDetail(ice, detail, { scale: 0.4, strength: 0.25, camFade: 2 });
     const spikes: Inst[] = [];
     for (const s of scatter(rng, 70, 24, PLAY_RADIUS + 6, placed, 1.8, dry(-2))) {
@@ -544,8 +570,8 @@ export class FrostRealm implements Realm {
     instanced(scene, iceClusterGeometry(9), ice, spikes);
 
     // ---- Felsen mit Schneedecke
-    const rockMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true });
-    addWorldDetail(rockMat, detail, { scale: 0.45, strength: 0.6, moss: 1, mossColor: 0x9fb4da, camFade: 2.2 });
+    const rockMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 });
+    addWorldDetail(rockMat, detail, { scale: 0.4, strength: 0.65, moss: 1, mossColor: 0x9fb4da, camFade: 2.2, bump: 0.95 });
     const rocks: Inst[] = [];
     for (const s of scatter(rng, 100, 21, PLAY_RADIUS + 4, placed, 1.8, dry(1.5))) {
       const k = rng() < 0.14 ? 2.1 : 1;
@@ -556,7 +582,7 @@ export class FrostRealm implements Realm {
       rocks.push({ x: s.x, y, z: s.z, sx, sy, sz, ry: rng() * TAU, rx: rng() * 0.3, color: 0x46506e, k: 0.8 + rng() * 0.4 });
       host.addCollider(s.x, s.z, Math.max(sx, sz) * 0.76, y - sy * 1.4, y + sy * 1.2);
     }
-    instanced(scene, jitterGeometry(new THREE.IcosahedronGeometry(1, 2), 0.36, 47, 1.1), rockMat, rocks);
+    for (let v = 0; v < 3; v++) instanced(scene, boulderGeometry(47 + v * 5), rockMat, rocks.filter((_, i) => i % 3 === v));
 
     // ---- Schneewehen (ohne Kollision)
     const drift = new THREE.MeshStandardMaterial({ color: 0x9fb4da, roughness: 0.85 });
@@ -603,7 +629,7 @@ class FrostRules extends Rules {
   ) {
     super(game, sound);
     const geo = iceClusterGeometry(31);
-    const mat = new THREE.MeshStandardMaterial({ color: 0x8ae8ff, roughness: 0.08, metalness: 0.3, emissive: 0x18b8e8, emissiveIntensity: 0.85, flatShading: true });
+    const mat = reflective(new THREE.MeshStandardMaterial({ color: 0x8ae8ff, roughness: 0.08, metalness: 0.3, emissive: 0x18b8e8, emissiveIntensity: 0.85, flatShading: true }), 1.2);
     const tex = makeGlowTexture();
     const halo = new THREE.SpriteMaterial({ map: tex, color: 0x40d8ff, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.32 });
     for (const c of realm.crystals) {
@@ -615,6 +641,7 @@ class FrostRules extends Rules {
       s.position.y = 1;
       s.scale.setScalar(3.6);
       mesh.add(m, s);
+      lightField.add(c.x, game.world.heightAt(c.x, c.z) + 1.2, c.z, 0x38c8ff, 6.5, 1.1, 0);
       const y = game.world.heightAt(c.x, c.z);
       mesh.position.set(c.x, y, c.z);
       mesh.rotation.y = c.x * 3.1;

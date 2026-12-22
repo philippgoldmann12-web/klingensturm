@@ -185,7 +185,7 @@ export class BossDirector {
     void this.card.offsetWidth;
     this.card.classList.add('show');
     window.clearTimeout(this.cardT);
-    this.cardT = window.setTimeout(() => this.hideCard(), 3800);
+    this.cardT = window.setTimeout(() => this.hideCard(), 3000);
   }
 
   private hideCard(): void {

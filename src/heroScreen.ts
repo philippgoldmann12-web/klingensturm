@@ -7,6 +7,9 @@ import { icon } from './icons';
 import { clamp, damp } from './math';
 import { MATERIALS, material, type MatId } from './meta';
 import { BASE_STATS, Player, type PlayerStats } from './player';
+import type { PostFX } from './postfx';
+import type { Room } from './render/room';
+import { buildHall } from './rooms/hall';
 import { runeDisc } from './vfx/magic';
 import { weaponById } from './weapons';
 
@@ -38,6 +41,9 @@ export class HeroScreen {
   private rimLight = new THREE.DirectionalLight(0x8fd8ff, 2.2);
   private glowLight = new THREE.PointLight(0x8fd8ff, 7, 9, 1.6);
   private motes: THREE.Points;
+  private room: Room;
+  private setHallColor: (c: THREE.Color) => void;
+  private lastDt = 0.016;
   private moteData: { a: number; r: number; y: number; s: number }[] = [];
   /** reicht der Vorschaufigur statt des Spiels */
   private stage = { world: { heightAt: () => 0 }, forgeMelee: { bladeAway: false } } as unknown as Game;
@@ -105,19 +111,12 @@ export class HeroScreen {
     });
 
     // ---- Bühne
-    this.scene.background = new THREE.Color(0x07080f);
-    this.scene.fog = new THREE.Fog(0x07080f, 12, 26);
-    this.scene.add(new THREE.HemisphereLight(0xb8c4ff, 0x2a1810, 1.25));
-    const key = new THREE.DirectionalLight(0xffe6c8, 2.6);
-    key.position.set(-3, 6, 5);
-    key.castShadow = true;
-    key.shadow.mapSize.set(1024, 1024);
-    Object.assign(key.shadow.camera, { left: -2.5, right: 2.5, top: 3.5, bottom: -1.5, near: 1, far: 16 });
-    key.shadow.bias = -0.0008;
+    const hall = buildHall(this.scene);
+    this.room = hall.room;
+    this.setHallColor = hall.setColor;
     this.rimLight.position.set(3.5, 3, -4);
     this.glowLight.position.set(0, 0.5, 1.6);
-    this.scene.add(key, this.rimLight, this.glowLight);
-    this.buildStage();
+    this.scene.add(this.rimLight, this.glowLight);
     this.disc = runeDisc(0x8fd8ff, 0.55, 1.3);
     this.disc.position.y = 0.012;
     this.disc.scale.setScalar(1.45);
@@ -135,37 +134,10 @@ export class HeroScreen {
   }
 
   /** Alle Figuren einmal aufbauen und ihre Shader übersetzen, damit die Halle sofort flüssig ist. */
-  prewarm(renderer: THREE.WebGLRenderer): void {
+  prewarm(postfx: PostFX): void {
     for (const h of HEROES) this.dress(h);
-    void renderer.compileAsync(this.scene, this.camera);
+    postfx.compileRoom(this.scene, this.camera);
     this.dress(heroById(this.heroes.id));
-  }
-
-  private buildStage(): void {
-    const stone = new THREE.MeshStandardMaterial({ color: 0x2a2c3a, roughness: 0.92, flatShading: true });
-    const dark = new THREE.MeshStandardMaterial({ color: 0x191a26, roughness: 0.95, flatShading: true });
-    const gold = new THREE.MeshStandardMaterial({ color: 0xc59a3e, roughness: 0.3, metalness: 0.9 });
-    const put = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number) => {
-      const m = new THREE.Mesh(geo, mat);
-      m.position.set(x, y, z);
-      m.receiveShadow = true;
-      this.scene.add(m);
-      return m;
-    };
-    put(new THREE.CylinderGeometry(1.55, 1.68, 0.22, 40), stone, 0, -0.11, 0);
-    put(new THREE.TorusGeometry(1.56, 0.022, 6, 72), gold, 0, -0.005, 0).rotation.x = Math.PI / 2;
-    put(new THREE.CylinderGeometry(2.05, 2.25, 0.28, 12), dark, 0, -0.36, 0);
-    put(new THREE.CircleGeometry(14, 48), dark, 0, -0.5, 0).rotation.x = -Math.PI / 2;
-    // Halbkreis aus Säulen
-    for (let i = 0; i < 7; i++) {
-      const a = Math.PI * (0.17 + (i / 6) * 0.66);
-      const x = -Math.cos(a) * 5.4;
-      const z = -Math.sin(a) * 5.4 + 0.4;
-      put(new THREE.CylinderGeometry(0.26, 0.32, 5.4, 9), stone, x, 2.2, z);
-      put(new THREE.BoxGeometry(0.82, 0.24, 0.82), dark, x, -0.4, z);
-      put(new THREE.BoxGeometry(0.74, 0.2, 0.74), dark, x, 4.95, z);
-      put(new THREE.TorusGeometry(0.29, 0.03, 5, 24), gold, x, 3.6, z).rotation.x = Math.PI / 2;
-    }
   }
 
   open(): void {
@@ -236,6 +208,7 @@ export class HeroScreen {
     this.heroes.store.seen(id);
     const def = heroById(id);
     const color = new THREE.Color(def.color);
+    this.setHallColor(color);
     this.rimLight.color.copy(color);
     this.glowLight.color.copy(color);
     (this.disc.material as THREE.MeshBasicMaterial).color.copy(color).multiplyScalar(1.3);
@@ -333,6 +306,8 @@ export class HeroScreen {
   update(dt: number): void {
     if (!this.isOpen) return;
     this.time += dt;
+    this.lastDt = dt;
+    this.room.update(dt);
     if (this.dragX === null) {
       this.yaw += this.spin * dt;
       this.spin = damp(this.spin, 0, 4, dt);
@@ -352,7 +327,7 @@ export class HeroScreen {
     pos.needsUpdate = true;
   }
 
-  render(renderer: THREE.WebGLRenderer): void {
+  render(postfx: PostFX): void {
     // Figur mittig in den freien Bereich zwischen den Tafeln, Größe nach dessen Höhe
     const w = window.innerWidth;
     const h = window.innerHeight;
@@ -366,7 +341,7 @@ export class HeroScreen {
     this.camera.aspect = w / h;
     this.camera.setViewOffset(w, h, w / 2 - (r.left + r.width / 2), h / 2 - (r.top + r.height / 2), w, h);
     this.camera.updateProjectionMatrix();
-    renderer.setRenderTarget(null);
-    renderer.render(this.scene, this.camera);
+    this.room.focus.dist = d;
+    this.room.render(postfx, this.camera, this.lastDt);
   }
 }

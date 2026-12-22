@@ -4,11 +4,14 @@ import type { Enemy, EnemyType } from './enemies';
 import type { Game } from './game';
 import { clamp, TAU } from './math';
 import { type MatId } from './meta';
+import { cardFx, commitCard } from './cardfx';
+import { createMarker, markers } from './markers';
 import { relicIcon } from './relicIcons';
 import { ASPECTS, RARITY_NAME, relicById, rollRelics, type RelicDef, type RelicRarity } from './relics';
+import { reflective } from './render/shared';
 import { makeGlowTexture } from './textures';
 import { lightPillar, runeDisc } from './vfx/magic';
-import type { Collider } from './world';
+import { detailed, type Collider } from './world';
 
 export type LandmarkKind = 'truhe' | 'blutaltar' | 'obelisk' | 'fluchstein' | 'quelle' | 'schmiedefeuer' | 'glocke' | 'stern';
 
@@ -182,7 +185,6 @@ export class LandmarkManager {
   private near: LandmarkInstance | null = null;
   private clock = 0;
   private glowTex = makeGlowTexture();
-  private proj = new THREE.Vector3();
 
   private activeObelisk: ActiveObelisk | null = null;
   private activeCurse: ActiveCurse | null = null;
@@ -216,9 +218,9 @@ export class LandmarkManager {
   private modalDone: ((viaEscape: boolean) => void) | null = null;
 
   // Geteilte Materialien für 3D-Modelle
-  private matStone = new THREE.MeshStandardMaterial({ color: 0x3b3544, roughness: 0.92, flatShading: true });
-  private matObsidian = new THREE.MeshStandardMaterial({ color: 0x1b1622, roughness: 0.55, metalness: 0.4, flatShading: true });
-  private matWood = new THREE.MeshStandardMaterial({ color: 0x5c3820, roughness: 0.85, flatShading: true });
+  private matStone = detailed(new THREE.MeshStandardMaterial({ color: 0x585062, roughness: 0.92, flatShading: true }));
+  private matObsidian = reflective(new THREE.MeshStandardMaterial({ color: 0x1b1622, roughness: 0.32, metalness: 0.55, flatShading: true }), 1.2);
+  private matWood = detailed(new THREE.MeshStandardMaterial({ color: 0x7a4c2c, roughness: 0.85, flatShading: true }), 0.9, 0.3);
   private matGold = new THREE.MeshStandardMaterial({ color: 0xe6b84c, roughness: 0.28, metalness: 0.88 });
   private matIron = new THREE.MeshStandardMaterial({ color: 0x4b5362, roughness: 0.42, metalness: 0.82 });
 
@@ -488,11 +490,7 @@ export class LandmarkManager {
     this.game.scene.add(group);
 
     const obstacle = this.game.world.addObstacle(pos.x, pos.z, 1.05, pos.y - 1, pos.y + 4);
-    const marker = document.createElement('div');
-    marker.className = 'lm-mark hidden';
-    marker.style.setProperty('--c', def.hex);
-    marker.innerHTML = `<i></i>${relicIcon(def.icon)}<span></span>`;
-    this.layer.appendChild(marker);
+    const marker = createMarker(def.hex, relicIcon(def.icon));
 
     this.game.effects.ring(pos, def.color, 0.5, 4.5, 0.6, 0.9, true);
     const inst: LandmarkInstance = {
@@ -928,7 +926,6 @@ export class LandmarkManager {
     lm.beacon.visible = false;
     lm.disc.visible = false;
     lm.halo.opacity = 0.05;
-    lm.marker.classList.add('hidden');
   }
 
   onEnemyKilled(e: Enemy): void {
@@ -1013,7 +1010,6 @@ export class LandmarkManager {
       }
       // der Weg zurück zum laufenden Obelisken bleibt ausgeschildert
       if (playing && (!lm.used || this.activeObelisk?.lm === lm)) this.placeMarker(lm);
-      else lm.marker.classList.add('hidden');
     }
 
     // Aktiver Obelisk-Fortschritt
@@ -1141,28 +1137,8 @@ export class LandmarkManager {
   }
 
   private placeMarker(lm: LandmarkInstance): void {
-    const cam = this.game.camera;
-    this.proj.set(lm.pos.x, lm.pos.y + 3.8, lm.pos.z).applyMatrix4(cam.matrixWorldInverse);
-    const behind = this.proj.z > -0.1;
-    this.proj.applyMatrix4(cam.projectionMatrix);
-    let x = this.proj.x;
-    let y = this.proj.y;
-    if (behind) {
-      x = -x || 1;
-      y = -1;
-    }
-    const off = behind || Math.abs(x) > 0.92 || y > 0.78 || y < -0.42;
-    if (off) {
-      const k = Math.max(Math.abs(x) / 0.92, y / 0.62, -y / 0.42, 1);
-      x /= k;
-      y /= k;
-    }
-    lm.marker.classList.toggle('hidden', !off && lm.dist < 8);
-    lm.marker.classList.toggle('edge', off);
-    lm.marker.style.left = `${((x + 1) / 2) * 100}%`;
-    lm.marker.style.top = `${((1 - y) / 2) * 100}%`;
-    lm.marker.style.setProperty('--a', `${Math.atan2(x * window.innerWidth, y * window.innerHeight)}rad`);
-    lm.marker.querySelector('span')!.textContent = `${Math.round(lm.dist)} m`;
+    // der laufende Obelisk ist das Wichtigste, danach die übrigen Orte
+    markers.submit(lm.marker, lm.pos.x, lm.pos.y + 3.8, lm.pos.z, lm.dist, this.activeObelisk?.lm === lm ? 4 : 2, 8);
   }
 
   // ============================================================ Relikt- & Pakt-Auswahl
@@ -1212,6 +1188,7 @@ export class LandmarkManager {
         ${this.rerollsLeft > 0 ? `<button class="btn ghost lm-reroll" id="lm-reroll">${relicIcon('chr-reroll')} Neu würfeln (${this.rerollsLeft}) · <kbd>R</kbd></button>` : ''}
       </div>
     `;
+    cardFx(this.modal.querySelector('.cards') as HTMLElement);
     this.modal.dataset.title = title;
     this.modal.dataset.sub = sub;
     this.modal.querySelectorAll<HTMLElement>('.relic-card').forEach((el) => {
@@ -1242,9 +1219,14 @@ export class LandmarkManager {
   }
 
   private pickRelic(r: RelicDef): void {
-    this.game.relics.add(r.id, this.game);
+    if (!this.modalArmed) return;
+    this.modalArmed = false;
     this.game.audio.uiClick();
-    this.closeModal();
+    const card = this.modal.querySelector<HTMLElement>(`.relic-card[data-idx="${this.relicChoices.indexOf(r)}"]`);
+    commitCard(card ?? undefined, this.modal, () => {
+      this.game.relics.add(r.id, this.game);
+      this.closeModal();
+    });
   }
 
   private openPactModal(title: string, sub: string, accent: string, options: PactOption[]): void {
@@ -1267,6 +1249,7 @@ export class LandmarkManager {
       <div class="levelup-sub">${sub}</div>
       <div class="cards">${cardsHtml}</div>
     `;
+    cardFx(this.modal.querySelector('.cards') as HTMLElement);
     this.modal.querySelectorAll<HTMLElement>('.pact-card:not(.disabled)').forEach((el) => {
       el.addEventListener('click', () => {
         if (!this.modalArmed || !this.pressArmed) return;
@@ -1279,7 +1262,9 @@ export class LandmarkManager {
 
   private pickPact(opt: PactOption): void {
     this.game.audio.uiClick();
-    opt.apply();
+    const card = this.modal.querySelector<HTMLElement>(`.pact-card[data-idx="${this.pactOptions.indexOf(opt)}"]`);
+    this.modalArmed = false;
+    commitCard(card ?? undefined, this.modal, () => opt.apply());
   }
 
   private showModal(): void {

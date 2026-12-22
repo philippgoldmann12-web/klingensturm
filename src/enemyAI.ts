@@ -613,12 +613,27 @@ function enrage(e: Enemy, game: Game): void {
   game.shake(0.3);
 }
 
+function chainMaterial(): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({ color: 0x2a1a14, emissive: 0xff5a1a, emissiveIntensity: 2.4, roughness: 0.5, metalness: 0.6 });
+}
+
+/** Glühkette und Gallerte vorab zeichnen – sonst ruckelt ihr erster Auftritt. */
+export function warmupKin(): THREE.Object3D {
+  const g = new THREE.Group();
+  const chainMesh = new THREE.InstancedMesh(new THREE.TorusGeometry(0.11, 0.032, 5, 10), chainMaterial(), 1);
+  g.add(chainMesh, new THREE.Mesh(new THREE.OctahedronGeometry(0.1), new GelMaterial()));
+  for (const m of g.children) {
+    m.position.y = -40;
+    m.frustumCulled = false;
+  }
+  return g;
+}
+
 const chain: Behaviour = {
   init(e, scene) {
     if (!chainLinkGeo) chainLinkGeo = new THREE.TorusGeometry(0.11, 0.032, 5, 10);
     // die Kette gehört dem „älteren" Bruder (wird beim Paaren festgelegt)
-    const mat = new THREE.MeshStandardMaterial({ color: 0x2a1a14, emissive: 0xff5a1a, emissiveIntensity: 2.4, roughness: 0.5, metalness: 0.6 });
-    const mesh = new THREE.InstancedMesh(chainLinkGeo, mat, CHAIN_LINKS);
+    const mesh = new THREE.InstancedMesh(chainLinkGeo, chainMaterial(), CHAIN_LINKS);
     mesh.userData.shared = false;
     mesh.frustumCulled = false;
     mesh.visible = false;

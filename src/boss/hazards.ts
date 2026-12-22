@@ -3,6 +3,7 @@ import type { Enemy } from '../enemies';
 import type { Game } from '../game';
 import { clamp, TAU } from '../math';
 import { GROUND_GLSL, groundUniform } from '../vfx/ground';
+import { liesBelow, WARN_GLSL } from '../vfx/warn';
 
 /**
  * Gefahrenzonen der Bosse und Elite-Gegner: Kreise, Ringe, Sektoren, Bahnen,
@@ -26,6 +27,7 @@ uniform float uA1;
 uniform float uWidth;
 uniform float uLen;
 varying vec2 vP;
+varying vec2 vAt;
 ${GROUND_GLSL}
 void main() {
   vec3 p;
@@ -40,6 +42,7 @@ void main() {
   }
   vec4 wp = modelMatrix * vec4(p, 1.0);
   wp.y = groundY(wp.xz) + 0.16;
+  vAt = wp.xz;
   gl_Position = projectionMatrix * viewMatrix * wp;
 }
 `;
@@ -71,7 +74,9 @@ uniform float uAlpha;
 uniform float uTime;
 uniform vec3 uColor;
 varying vec2 vP;
+varying vec2 vAt;
 ${GAP_GLSL}
+${WARN_GLSL}
 void main() {
   float edge;
   float k;
@@ -90,20 +95,11 @@ void main() {
     edge = min(uWidth * 0.5 - abs(vP.x), min(vP.y, uLen - vP.y));
     k = clamp(vP.y / uLen, 0.0, 1.0);
   }
-  float rim = 1.0 - smoothstep(0.07, 0.2, edge);
-  float glow = exp(-max(edge, 0.0) * 1.6);
-  float filled = 1.0 - step(uProg, k);
-  float front = filled * smoothstep(uProg - 0.1, uProg, k) * step(uProg, 0.999);
-  // Schraffur läuft zum Einschlag hin schneller
-  float coord = uMode < 0.5 ? vP.x : vP.y;
-  float stripes = step(0.55, fract(coord * 0.9 - uTime * (1.2 + uProg * 3.0)));
-  float a = rim * (0.75 + 0.25 * sin(uTime * (10.0 + uProg * 22.0))) + glow * 0.22 + 0.07 + filled * (0.16 + stripes * 0.09) + front * 0.4;
-  a = mix(a, 0.85 + rim * 0.15, uFlash);
-  a = clamp(a * uAlpha, 0.0, 1.0);
-  if (a < 0.004) discard;
-  vec3 col = pow(uColor, vec3(1.5));
-  col = mix(col, vec3(1.0), clamp(uFlash * 0.45 + rim * 0.12, 0.0, 0.7));
-  gl_FragColor = vec4(col * 1.35 * a, a * 0.66);
+  float along = uMode < 0.5 ? vP.y * uR1 : vP.x + vP.y;
+  vec4 c = warnLook(edge, k, along, uProg, uFlash, uTime, vAt, uColor);
+  c *= uAlpha;
+  if (c.a < 0.003) discard;
+  gl_FragColor = c;
 }
 `;
 
@@ -323,7 +319,7 @@ export class Hazards {
       const mat = premultiplied(zoneVertex, zoneFragment, u);
       mat.uniforms.uGround = this.ground;
       // Warnflächen müssen lesbar bleiben: Gras darf sie nicht verdecken
-      mat.depthTest = false;
+      liesBelow(mat);
       const mesh = new THREE.Mesh(this.zoneGeo, mat);
       mesh.frustumCulled = false;
       mesh.renderOrder = 7;

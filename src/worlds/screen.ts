@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import type { AudioSys } from '../audio';
+import type { PostFX } from '../postfx';
+import { windTime } from '../render/shared';
 import { consumeArrival, currentWorld, travelTo, worldDef, WORLDS, type WorldId } from './defs';
 import { buildDiorama, type Diorama } from './diorama';
 import './worlds.css';
@@ -9,12 +11,11 @@ export class WorldScreen {
   isOpen = false;
   private root: HTMLElement;
   private selected: WorldId = currentWorld();
-  private scene = new THREE.Scene();
-  private camera = new THREE.PerspectiveCamera(34, window.innerWidth / window.innerHeight, 0.1, 200);
+  private camera = new THREE.PerspectiveCamera(34, window.innerWidth / window.innerHeight, 0.5, 2000);
   private dioramas = new Map<WorldId, Diorama>();
   private shown: Diorama | null = null;
-  private skyUniforms = { top: { value: new THREE.Color() }, bottom: { value: new THREE.Color() } };
   private time = 0;
+  private lastDt = 0.016;
   private reveal = 1;
   private yaw = 0.35;
   private spin = 0.16;
@@ -71,31 +72,6 @@ export class WorldScreen {
         this.travel();
       }
     });
-
-    const sky = new THREE.Mesh(
-      new THREE.SphereGeometry(80, 32, 16),
-      new THREE.ShaderMaterial({
-        side: THREE.BackSide,
-        depthWrite: false,
-        fog: false,
-        uniforms: this.skyUniforms,
-        vertexShader: 'varying vec3 vD; void main() { vD = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-        fragmentShader: /* glsl */ `
-          uniform vec3 top;
-          uniform vec3 bottom;
-          varying vec3 vD;
-          void main() {
-            vec3 d = normalize(vD);
-            vec3 col = mix(bottom, top, smoothstep(-0.45, 0.4, d.y));
-            vec2 g = vec2(atan(d.z, d.x) * 90.0, d.y * 140.0);
-            float h = fract(sin(dot(floor(g), vec2(127.1, 311.7))) * 43758.5453);
-            col += step(0.986, h) * smoothstep(0.3, 0.0, length(fract(g) - 0.5)) * smoothstep(-0.2, 0.3, d.y) * 0.7;
-            gl_FragColor = vec4(col, 1.0);
-            #include <colorspace_fragment>
-          }`,
-      }),
-    );
-    this.scene.add(sky);
 
     if (consumeArrival()) this.arrival();
   }
@@ -185,42 +161,42 @@ export class WorldScreen {
   update(dt: number): void {
     if (!this.isOpen) return;
     this.time += dt;
+    this.lastDt = dt;
+    windTime.value += dt;
     let next = this.dioramas.get(this.selected);
     if (!next) {
       next = buildDiorama(this.selected);
       this.dioramas.set(this.selected, next);
     }
     if (next !== this.shown) {
-      for (const d of this.dioramas.values()) this.scene.remove(d.group);
-      this.scene.add(next.group);
       this.shown = next;
       this.reveal = 0;
-      this.skyUniforms.top.value.copy(next.sky.top);
-      this.skyUniforms.bottom.value.copy(next.sky.bottom);
     }
     this.reveal = Math.min(1, this.reveal + dt * 2.2);
     const k = 1 - Math.pow(1 - this.reveal, 3);
     if (this.dragX === null) this.yaw += this.spin * dt;
     this.spin += (0.16 - this.spin) * Math.min(1, dt * 2);
-    next.group.rotation.y = this.yaw - (1 - k) * 1.2;
+    next.group.rotation.y = -(1 - k) * 1.2;
     next.group.scale.setScalar(0.72 + k * 0.28);
     next.group.position.y = Math.sin(this.time * 0.9) * 0.18 - (1 - k) * 1.5;
-    next.update(this.time);
+    next.room.update(dt);
   }
 
-  render(renderer: THREE.WebGLRenderer): void {
+  render(postfx: PostFX): void {
+    if (!this.shown) return;
     const w = window.innerWidth;
     const h = window.innerHeight;
     const stage = (this.root.querySelector('.wd-stage') as HTMLElement).getBoundingClientRect();
     // Abstand so wählen, dass die Insel in den freien Bereich passt
     const share = Math.max(0.25, Math.min(1, stage.width / Math.max(1, stage.height) / 1.15));
     const dist = 27 / Math.min(1, share * (stage.height / h) * 1.25);
-    this.camera.position.set(0, 1 + dist * 0.36, dist * 0.93);
-    this.camera.lookAt(0, -0.6, 0);
+    // die Kamera kreist um die Insel – Sonne und Wolken stehen still
+    this.camera.position.set(-Math.sin(this.yaw) * dist * 0.95, 1 + dist * 0.2, Math.cos(this.yaw) * dist * 0.98);
+    this.camera.lookAt(0, 0.1, 0);
     this.camera.aspect = w / h;
     this.camera.setViewOffset(w, h, w / 2 - (stage.left + stage.width / 2), h / 2 - (stage.top + stage.height / 2), w, h);
     this.camera.updateProjectionMatrix();
-    renderer.setRenderTarget(null);
-    renderer.render(this.scene, this.camera);
+    this.shown.room.focus.dist = dist;
+    this.shown.room.render(postfx, this.camera, this.lastDt);
   }
 }

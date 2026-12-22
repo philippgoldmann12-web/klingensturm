@@ -943,50 +943,6 @@
   overflow: hidden;
 }
 
-.ore-mark {
-  position: absolute;
-  transform: translate(-50%, -50%);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  color: var(--c);
-  filter: drop-shadow(0 2px 3px #000);
-}
-
-.ore-mark .gi {
-  width: 27px;
-  height: 27px;
-}
-
-.ore-mark span {
-  font: 700 11px var(--font-ui);
-  color: #fff;
-}
-
-.ore-mark i {
-  position: absolute;
-  left: 50%;
-  top: 13px;
-  width: 0;
-  height: 0;
-  display: none;
-}
-
-.ore-mark.edge i {
-  display: block;
-  transform: rotate(var(--a));
-}
-
-.ore-mark.edge i::before {
-  content: '';
-  position: absolute;
-  left: -7px;
-  top: -30px;
-  border: 7px solid transparent;
-  border-bottom: 10px solid var(--c);
-}
-
 .ore-prompt {
   position: absolute;
   left: 50%;

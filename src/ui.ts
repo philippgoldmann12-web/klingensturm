@@ -10,6 +10,8 @@ import { material, MATERIALS, type MatId } from './meta';
 import './forge.css';
 import './relics.css';
 import './menu.css';
+import './hudfx.css';
+import { cardFx, commitCard } from './cardfx';
 import { relicIcon } from './relicIcons';
 import { heroIcon } from './heroIcons';
 import { FIRST_SUPER_LEVEL } from './supers';
@@ -27,6 +29,10 @@ interface DmgText {
   vx: number;
   offsetX: number;
   scale: number;
+  /** Auftritt: 0 = normal, sonst Wucht (kritisch/Super) */
+  punch: number;
+  /** Rest der Wucht-Animation nach Verschmelzen */
+  bump: number;
   /** Gegner-Nummer + Art: schnelle Folgetreffer laufen in dieselbe Zahl */
   key: string;
   sum: number;
@@ -71,6 +77,15 @@ export class UI {
   private root: HTMLDivElement;
 
   private hpFill!: HTMLDivElement;
+  private hpGhost!: HTMLDivElement;
+  private hpBar!: HTMLDivElement;
+  private vitals!: HTMLDivElement;
+  private levelBadge!: HTMLDivElement;
+  private xpBar!: HTMLDivElement;
+  private bossGhost!: HTMLDivElement;
+  private lastReady = false;
+  private lastTier = 0;
+  private dmgLane = 0;
   private hpTxt!: HTMLDivElement;
   private xpFill!: HTMLDivElement;
   private levelNum!: HTMLDivElement;
@@ -198,7 +213,7 @@ export class UI {
           </div>
           <div class="boss-wrap panel" id="boss-wrap">
             <div class="boss-top"><span class="boss-name" id="boss-name"></span><span class="boss-hp-txt" id="boss-hp-txt"></span></div>
-            <div class="boss-bar"><div class="fill" id="boss-fill"></div></div>
+            <div class="boss-bar"><div class="ghost" id="boss-ghost"></div><div class="fill" id="boss-fill"></div></div>
           </div>
         </div>
 
@@ -234,6 +249,7 @@ export class UI {
               <div class="meter" id="meter-bow"></div>
             </div>
             <div class="super-orb locked" id="super-orb">
+              <div class="sorb"><div class="liquid"><i class="wave w1"></i><i class="wave w2"></i></div></div>
               <svg viewBox="0 0 100 100" class="sring"><circle class="track" cx="50" cy="50" r="44"/><circle class="fill" cx="50" cy="50" r="44"/></svg>
               <div class="sico">${icon('ui-super')}</div>
               <div class="skey">Q</div>
@@ -243,7 +259,7 @@ export class UI {
           <div class="vitals">
             <div class="level-badge" id="hud-level" title="Stufe">1</div>
             <div class="bars">
-              <div class="bar hp"><div class="fill" id="hud-hp"></div><span class="txt" id="hud-hp-txt">120 / 120</span></div>
+              <div class="bar hp"><div class="ghost" id="hud-hp-ghost"></div><div class="fill" id="hud-hp"></div><span class="txt" id="hud-hp-txt">120 / 120</span></div>
               <div class="bar xp"><div class="fill" id="hud-xp"></div></div>
             </div>
             <span class="xp-txt" id="hud-xp-txt">0 / 22</span>
@@ -259,6 +275,7 @@ export class UI {
 
         <div class="announce" id="announce"><div class="big"></div><div class="small"></div></div>
         <div class="combo" id="combo">
+          <div class="combo-glow"></div>
           <div class="combo-num" id="combo-num">0</div>
           <div class="combo-lbl">TREFFER</div>
           <div class="combo-rank" id="combo-rank"></div>
@@ -365,6 +382,12 @@ export class UI {
 
     this.hud = this.root.querySelector('.hud') as HTMLDivElement;
     this.hpFill = $('hud-hp');
+    this.hpGhost = $('hud-hp-ghost');
+    this.hpBar = this.root.querySelector('.bar.hp') as HTMLDivElement;
+    this.vitals = this.root.querySelector('.vitals') as HTMLDivElement;
+    this.levelBadge = $('hud-level');
+    this.xpBar = this.root.querySelector('.bar.xp') as HTMLDivElement;
+    this.bossGhost = $('boss-ghost');
     this.hpTxt = $('hud-hp-txt');
     this.xpFill = $('hud-xp');
     this.levelNum = $('hud-level');
@@ -518,6 +541,8 @@ export class UI {
         vx: 0,
         offsetX: 0,
         scale: 1,
+        punch: 0,
+        bump: 0,
         key: '',
         sum: 0,
       });
@@ -546,12 +571,7 @@ export class UI {
       if (e.code === 'Digit1' || e.code === 'Numpad1') idx = 0;
       else if (e.code === 'Digit2' || e.code === 'Numpad2') idx = 1;
       else if (e.code === 'Digit3' || e.code === 'Numpad3') idx = 2;
-      if (idx >= 0 && this.cards[idx]) {
-        const u = this.cards[idx];
-        const handler = this.pickHandler;
-        this.pickHandler = null;
-        handler?.(u);
-      }
+      if (idx >= 0 && this.cards[idx]) this.commitLevelUp(this.luCards.children[idx] as HTMLElement, this.cards[idx]);
     });
   }
 
@@ -696,7 +716,11 @@ export class UI {
         this.comboNum.textContent = String(count);
         const rank = count >= 100 ? 'ENTFESSELT' : count >= 60 ? 'KLINGENSTURM' : count >= 35 ? 'WÜTEND' : count >= 15 ? 'STARK' : '';
         this.comboRank.textContent = rank;
-        this.comboEl.dataset.tier = count >= 60 ? '3' : count >= 35 ? '2' : count >= 15 ? '1' : '0';
+        const tier = count >= 60 ? 3 : count >= 35 ? 2 : count >= 15 ? 1 : 0;
+        this.comboEl.dataset.tier = String(tier);
+        this.comboEl.style.setProperty('--k', Math.min(1, count / 90).toFixed(2));
+        if (tier > this.lastTier && rose) this.retrigger(this.comboEl, 'tierup');
+        this.lastTier = tier;
         if (rose) {
           this.comboNum.classList.remove('bump');
           void this.comboNum.offsetWidth;
@@ -705,6 +729,13 @@ export class UI {
       }
     }
     if (visible) this.comboBar.style.transform = `scaleX(${Math.max(0, Math.min(1, timeFrac)).toFixed(3)})`;
+  }
+
+  /** CSS-Animation per Klasse neu starten */
+  private retrigger(el: HTMLElement, cls: string): void {
+    el.classList.remove(cls);
+    void el.offsetWidth;
+    el.classList.add(cls);
   }
 
   banner(big: string, small = ''): void {
@@ -812,7 +843,7 @@ export class UI {
     if (!it) return;
     const el = this.root.querySelector('#enemy-intro') as HTMLElement;
     el.style.setProperty('--c', it.color);
-    el.innerHTML = `<div class="ei-icon">${icon(it.icon)}</div><div class="ei-txt"><div class="ei-new">Neuer Gegner</div><div class="ei-name">${it.name}</div><div class="ei-tip">${it.tip}</div></div>`;
+    el.innerHTML = `<div class="ei-icon">${icon(it.icon)}</div><div class="ei-txt"><div class="ei-new">Neuer Gegner</div><div class="ei-name">${it.name}</div><div class="ei-tip">${it.tip}</div></div><i class="ei-time"></i>`;
     el.classList.remove('show');
     void el.offsetWidth;
     el.classList.add('show');
@@ -830,6 +861,47 @@ export class UI {
   setTutorialPause(): void {
     this.root.querySelector('#btn-chapters')!.classList.remove('hidden');
     this.root.querySelector('#btn-quit')!.textContent = 'Tutorial beenden';
+  }
+
+  /**
+   * Der Browser übersetzt Verläufe, Masken und Unschärfen erst, wenn er sie zum
+   * ersten Mal malt – beim Bossauftritt standen dafür zwei Bilder still. Darum
+   * liegen Kopien der großen Einblendungen kurz unsichtbar über dem Ladebild.
+   */
+  prime(): HTMLElement {
+    const box = document.createElement('div');
+    box.className = 'prime';
+    const hud = document.createElement('div');
+    hud.className = 'hud visible';
+    const copy = (el: Element | null, cls: string, into: HTMLElement = hud): HTMLElement | null => {
+      if (!el) return null;
+      const c = el.cloneNode(true) as HTMLElement;
+      c.classList.remove('hidden');
+      c.classList.add(...cls.split(' '));
+      for (const t of c.querySelectorAll('.big, .small, .bc-kicker, .bc-name, .bc-title, .bc-hint')) t.textContent = 'Welle 5';
+      into.appendChild(c);
+      return c;
+    };
+    for (const kind of ['wave', 'boss', 'win']) {
+      const c = copy(this.announceEl, 'show');
+      if (c) c.dataset.kind = kind;
+    }
+    copy(this.bannerEl, 'show');
+    copy(this.bossWrap, 'active enter tinted hurt');
+    const combo = copy(this.comboEl, 'show tierup');
+    if (combo) combo.dataset.tier = '3';
+    const intro = copy(this.root.querySelector('#enemy-intro'), 'show');
+    if (intro) intro.innerHTML = `<div class="ei-icon">${icon('ui-super')}</div><div class="ei-txt"><div class="ei-new">Neu</div><div class="ei-name">Neu</div></div><i class="ei-time"></i>`;
+    copy(document.querySelector('.bosscard'), 'show', box);
+    copy(this.cutin, 'show', box);
+    const level = copy(this.levelupScreen, 'primed', box);
+    const cards = level?.querySelector('.cards, #lu-cards');
+    if (cards) cards.innerHTML = ['common', 'rare', 'epic', 'legendary'].map((r) => `<div class="card ${r}"><div class="num">1</div><div class="icon">${icon('ui-super')}</div><div class="name">Neu</div><span class="tag">Neu</span></div>`).join('');
+    // als Letztes: hinter einem offenen Fenster blendet sich das HUD aus
+    box.appendChild(hud);
+    box.style.setProperty('--boss', '#ff8844');
+    document.body.appendChild(box);
+    return box;
   }
 
   hideStart(): void {
@@ -945,16 +1017,24 @@ export class UI {
       `;
       el.addEventListener('click', () => {
         if (!this.canClick()) return;
-        const handler = this.pickHandler;
-        this.pickHandler = null;
-        handler?.(u);
+        this.commitLevelUp(el, u);
       });
       this.luCards.appendChild(el);
     });
+    cardFx(this.luCards);
     // die "STUFE n"-Einblendung darf nicht hinter den Karten weiterlaufen
     this.bannerEl.classList.remove('show');
     this.levelupScreen.classList.remove('hidden');
     this.guard(this.levelupScreen, 650);
+  }
+
+  /** Wahl eines Aufstiegs: kurzer Auswahl-Moment, dann geht es weiter wie bisher. */
+  private commitLevelUp(card: HTMLElement | undefined, u: Upgrade): void {
+    const handler = this.pickHandler;
+    if (!handler) return;
+    this.pickHandler = null;
+    this.armed = false;
+    commitCard(card, this.levelupScreen, () => handler(u));
   }
 
   // ------------------------------------------------------- Waffenauswahl
@@ -991,6 +1071,7 @@ export class UI {
       });
       this.wpCards.appendChild(el);
     });
+    cardFx(this.wpCards);
     void meleeIdx;
     void rangedIdx;
     this.showWpCards();
@@ -1006,7 +1087,9 @@ export class UI {
 
   private chooseWeapon(w: WeaponDef): void {
     if (this.wpInv.length < 10) {
-      this.finishWp(w, -1);
+      const idx = this.wpData.indexOf(w);
+      this.armed = false;
+      commitCard(this.wpCards.children[idx] as HTMLElement | undefined, this.weaponScreen, () => this.finishWp(w, -1));
       return;
     }
     this.wpChosen = w;
@@ -1072,14 +1155,18 @@ export class UI {
       });
       this.superCards.appendChild(el);
     });
+    cardFx(this.superCards);
     this.superScreen.classList.remove('hidden');
     this.guard(this.superScreen, 750);
   }
 
   private finishSuper(d: SuperDef): void {
     const h = this.superHandler;
+    if (!h) return;
     this.superHandler = null;
-    h?.(d);
+    this.armed = false;
+    const idx = this.superData.indexOf(d);
+    commitCard(this.superCards.children[idx] as HTMLElement | undefined, this.superScreen, () => h(d));
   }
 
   hideSuperPick(): void {
@@ -1095,13 +1182,15 @@ export class UI {
     const o = this.superOrb;
     o.classList.toggle('locked', !def);
     o.classList.toggle('ready', ready);
+    if (ready && !this.lastReady) this.retrigger(o, 'pop');
+    this.lastReady = ready;
     o.classList.toggle('active', active);
     o.style.setProperty('--p', ratio.toFixed(3));
     if (def) {
       o.style.setProperty('--sc', hex(def.color));
       o.style.setProperty('--sc2', hex(def.color2));
       o.querySelector('.sico')!.innerHTML = icon(def.icon);
-      o.querySelector('.slbl')!.innerHTML = `<b>${def.name} ${romanRank(rank)}</b><span>${active ? 'entfesselt!' : ready ? 'BEREIT – drücke Q' : `${charge} / ${needed} Kills`}</span>`;
+      o.querySelector('.slbl')!.innerHTML = `<b>${def.name} ${romanRank(rank)}</b><span>${active ? 'entfesselt!' : ready ? 'BEREIT – drücke Q' : `${Math.floor(charge)} / ${needed} Kills`}</span>`;
     } else {
       o.style.removeProperty('--sc');
       o.style.removeProperty('--sc2');
@@ -1223,18 +1312,34 @@ export class UI {
     const h = Math.max(0, Math.ceil(hp));
     const m = Math.round(max);
     if (h === this.lastHp && m === this.lastHpMax) return;
+    const before = this.lastHp;
+    const pct = `${Math.max(0, Math.min(100, (hp / max) * 100))}%`;
     this.lastHp = h;
     this.lastHpMax = m;
-    this.hpFill.style.width = `${Math.max(0, Math.min(100, (hp / max) * 100))}%`;
+    this.hpFill.style.width = pct;
+    this.hpGhost.style.width = pct;
     this.hpTxt.textContent = `${h} / ${m}`;
     const ratio = hp / max;
     this.lowhp.style.opacity = String(ratio < 0.35 && hp > 0 ? (0.35 - ratio) / 0.35 : 0);
+    // Herzschlag bei wenig Leben, Treffer und Heilung bekommen eine eigene Reaktion
+    const low = ratio < 0.3 && hp > 0;
+    this.vitals.classList.toggle('low', low);
+    this.lowhp.classList.toggle('beat', low);
+    this.vitals.style.setProperty('--beat', `${(0.55 + Math.max(0, ratio) * 2.2).toFixed(2)}s`);
+    if (before >= 0 && m === this.lastHpMax) {
+      if (before - h >= Math.max(2, m * 0.02)) this.retrigger(this.vitals, 'hurt');
+      else if (h - before >= Math.max(4, m * 0.04) && before > 0) this.retrigger(this.hpBar, 'heal');
+    }
   }
 
   setXp(xp: number, xpNext: number, level: number): void {
     const x = Math.floor(xp);
     const n = Math.round(xpNext);
     if (x === this.lastXp && n === this.lastXpNext && level === this.lastLevel) return;
+    if (this.lastLevel >= 0 && level > this.lastLevel) {
+      this.retrigger(this.levelBadge, 'up');
+      this.retrigger(this.xpBar, 'glint');
+    } else if (this.lastXp >= 0 && x > this.lastXp) this.retrigger(this.xpBar, 'glint');
     this.lastXp = x;
     this.lastXpNext = n;
     this.lastLevel = level;
@@ -1248,6 +1353,7 @@ export class UI {
     if (wave !== this.lastWave) {
       this.lastWave = wave;
       this.waveTxt.innerHTML = wave > 0 ? `Welle <b>${wave}</b>` : 'Bereit';
+      this.retrigger(this.waveTxt, 'bump');
     }
     if (enemies !== this.lastEnemies) {
       this.lastEnemies = enemies;
@@ -1286,6 +1392,7 @@ export class UI {
     this.announceEl.querySelector('.big')!.textContent = big;
     this.announceEl.querySelector('.small')!.textContent = small;
     this.announceEl.classList.toggle('boss', boss);
+    this.announceEl.dataset.kind = boss ? 'boss' : /geschafft|besiegt/i.test(big) ? 'win' : /^welle/i.test(big) ? 'wave' : 'info';
     this.announceEl.classList.remove('show');
     void this.announceEl.offsetWidth;
     this.announceEl.classList.add('show');
@@ -1295,15 +1402,23 @@ export class UI {
 
   showBoss(name: string): void {
     this.bossName.textContent = name;
+    this.bossGhost.style.transition = 'none';
+    this.bossGhost.style.width = '100%';
+    void this.bossGhost.offsetWidth;
+    this.bossGhost.style.transition = '';
     this.bossWrap.classList.add('active');
+    this.retrigger(this.bossWrap, 'enter');
     this.lastBossFrac = -1;
   }
 
   setBossHp(frac: number, hp: number, max: number): void {
     const f = Math.max(0, Math.min(1, frac));
     if (Math.abs(f - this.lastBossFrac) > 0.001) {
+      if (this.lastBossFrac >= 0 && f < this.lastBossFrac) this.retrigger(this.bossWrap, 'hurt');
       this.lastBossFrac = f;
       this.bossFill.style.width = `${f * 100}%`;
+      this.bossGhost.style.width = `${f * 100}%`;
+      this.bossWrap.classList.toggle('low', f < 0.25);
     }
     this.bossHpTxt.textContent = `${Math.ceil(hp)} / ${Math.ceil(max)}`;
   }
@@ -1333,15 +1448,18 @@ export class UI {
     if (!this.showDamageNumbers && kind !== 'label') return;
     const value = Number(text);
     const key = enemy && Number.isFinite(value) ? `${enemy}:${kind}` : '';
+    const heavy = kind === 'crit' || kind === 'super';
     if (key) {
       const old = this.dmgPool.find((d) => d.active && d.key === key && d.maxLife - d.life < 0.5);
       if (old) {
         old.sum += value;
-        old.el.textContent = String(old.sum);
+        old.el.textContent = String(old.sum) + (kind === 'crit' ? '!' : '');
         old.pos.x = pos.x;
         old.pos.z = pos.z;
         old.life = old.maxLife;
         old.scale = (kind === 'crit' ? 1.2 : 1) * (1 + Math.min(0.32, old.sum / 1600));
+        // jeder weitere Treffer stößt die Zahl kurz an
+        old.bump = 0.12;
         return;
       }
     }
@@ -1358,18 +1476,28 @@ export class UI {
       slot = this.dmgPool[this.dmgCursor];
       this.dmgCursor = (this.dmgCursor + 1) % this.dmgPool.length;
     }
+    // Bei vielen Treffern auf feste Bahnen verteilen, damit Zahlen nicht aufeinander liegen
+    let busy = 0;
+    for (const d of this.dmgPool) if (d.active) busy++;
+    this.dmgLane = (this.dmgLane + 1) % 5;
+    const lane = (this.dmgLane - 2) * 22 + (Math.random() - 0.5) * 10;
     slot.active = true;
     slot.key = key;
     slot.sum = key ? value : 0;
     slot.pos.copy(pos);
-    slot.maxLife = kind === 'crit' ? 0.95 : kind === 'player' ? 0.9 : 0.72;
+    slot.maxLife = kind === 'crit' ? 1.05 : kind === 'player' ? 0.9 : busy > 22 ? 0.58 : 0.72;
     slot.life = slot.maxLife;
-    slot.vy = kind === 'crit' ? 3.4 : 2.6;
-    slot.vx = (Math.random() - 0.5) * 90;
-    slot.offsetX = (Math.random() - 0.5) * 36;
-    slot.scale = kind === 'crit' ? 1.2 : kind === 'player' ? 1.15 : 1;
-    slot.el.textContent = text;
-    slot.el.className = `dmg${kind === 'normal' ? '' : ' ' + kind}`;
+    slot.vy = kind === 'crit' ? 4.2 : 2.6;
+    slot.vx = lane * 1.6;
+    slot.offsetX = lane * 0.4;
+    // Gedränge: kleine Treffer werden dezenter, Wuchtiges bleibt groß
+    const crowd = heavy ? 1 : busy > 34 ? 0.78 : busy > 20 ? 0.9 : 1;
+    slot.scale = (kind === 'crit' ? 1.2 : kind === 'player' ? 1.15 : 1) * crowd;
+    slot.punch = kind === 'crit' ? 1 : kind === 'super' ? 0.7 : 0;
+    slot.bump = 0;
+    slot.el.textContent = kind === 'crit' ? `${text}!` : text;
+    slot.el.className = `dmg${kind === 'normal' ? '' : ' ' + kind}${busy > 20 && !heavy ? ' crowd' : ''}`;
+    slot.el.style.zIndex = heavy ? '3' : kind === 'dot' || kind === 'arrow' ? '0' : '1';
     slot.el.style.display = 'block';
     slot.el.style.opacity = '1';
   }
@@ -1389,6 +1517,7 @@ export class UI {
       d.vy *= Math.exp(-4.5 * dt);
       d.offsetX += d.vx * dt;
       d.vx *= Math.exp(-4 * dt);
+      if (d.bump > 0) d.bump = Math.max(0, d.bump - dt);
       const k = d.life / d.maxLife;
       this.camVec.copy(d.pos).project(camera);
       if (this.camVec.z > 1 || this.camVec.z < -1) {
@@ -1397,15 +1526,19 @@ export class UI {
       }
       const sx = (this.camVec.x * 0.5 + 0.5) * w + d.offsetX;
       const sy = (-this.camVec.y * 0.5 + 0.5) * h;
-      // aufploppen: kurz übergroß, dann einrasten
+      // aufploppen: kurz übergroß, dann einrasten; Kritische schlagen härter ein und wackeln aus
       const age = d.maxLife - d.life;
-      const pop = age < 0.14 ? 1 + 0.9 * Math.pow(1 - age / 0.14, 2) : 1;
+      const popT = d.punch ? 0.2 : 0.14;
+      const popAmp = d.punch ? 1.5 * d.punch + 0.4 : 0.9;
+      let pop = age < popT ? 1 + popAmp * Math.pow(1 - age / popT, 2) : 1;
+      if (d.bump > 0) pop *= 1 + d.bump * 1.6;
+      const rot = d.punch && age < 0.32 ? Math.sin(age * 46) * (1 - age / 0.32) * 7 * d.punch : 0;
       const scale = d.scale * pop * (k < 0.35 ? 0.82 + k * 0.51 : 1);
       const opacity = k < 0.35 ? k / 0.35 : 1;
       d.el.style.left = `${sx.toFixed(1)}px`;
       d.el.style.top = `${sy.toFixed(1)}px`;
       d.el.style.opacity = opacity.toFixed(2);
-      d.el.style.transform = `translate(-50%, -50%) scale(${scale.toFixed(2)})`;
+      d.el.style.transform = `translate(-50%, -50%) scale(${scale.toFixed(2)})${rot ? ` rotate(${rot.toFixed(1)}deg)` : ''}`;
     }
   }
 }

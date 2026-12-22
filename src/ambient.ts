@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { TerrainField } from './grass';
 import { mulberry32 } from './noise';
+import { pointHeight } from './render/shared';
 import { makeSoftDotTexture } from './textures';
 
 const BOX = 56;
@@ -16,6 +17,7 @@ export class AmbientParticles {
     uFieldExtent: { value: number };
     uMap: { value: THREE.Texture };
     uPixel: { value: number };
+    uFlies: { value: number };
   };
 
   constructor(scene: THREE.Scene, field: TerrainField) {
@@ -43,7 +45,8 @@ export class AmbientParticles {
       uFieldSize: { value: field.size },
       uFieldExtent: { value: field.extent },
       uMap: { value: makeSoftDotTexture() },
-      uPixel: { value: Math.min(window.devicePixelRatio, 2) },
+      uPixel: pointHeight,
+      uFlies: { value: 1 },
     };
 
     const mat = new THREE.ShaderMaterial({
@@ -59,6 +62,7 @@ export class AmbientParticles {
         uniform float uFieldSize;
         uniform float uFieldExtent;
         uniform float uPixel;
+        uniform float uFlies;
         varying vec3 vCol;
         varying float vAlpha;
         void main() {
@@ -80,14 +84,14 @@ export class AmbientParticles {
           float twinkle = firefly > 0.5
             ? smoothstep(0.2, 1.0, sin(uTime * (1.3 + aData.w * 1.5) + ph * 3.0) * 0.5 + 0.5)
             : 0.55 + 0.45 * sin(uTime * 2.0 + ph);
-          vAlpha = edge * twinkle * (firefly > 0.5 ? 0.8 : 0.3);
+          vAlpha = edge * twinkle * (firefly > 0.5 ? min(uFlies, 1.4) * 0.8 : 0.3);
           // direkt an der Kamera nicht zu Kugeln aufblasen
           vAlpha *= smoothstep(3.0, 9.0, -mv.z);
           vCol = firefly > 0.5
             ? mix(vec3(0.45, 1.0, 0.8), vec3(0.75, 1.0, 0.5), aData.w) * 1.5
             : mix(vec3(0.75, 0.84, 1.0), vec3(1.0, 0.9, 0.78), aData.w) * 0.8;
           float size = aData.z * (firefly > 0.5 ? 0.09 : 0.045);
-          gl_PointSize = size * uPixel * (900.0 / max(-mv.z, 0.5));
+          gl_PointSize = size * uPixel * (0.85 / max(-mv.z, 0.5));
         }
       `,
       fragmentShader: /* glsl */ `
@@ -107,7 +111,9 @@ export class AmbientParticles {
     scene.add(pts);
   }
 
-  update(dt: number, center: THREE.Vector3): void {
+  /** `flies` – wie viele Glühwürmchen unterwegs sind (0 = keine) */
+  update(dt: number, center: THREE.Vector3, flies: number): void {
+    this.uniforms.uFlies.value = flies;
     this.uniforms.uTime.value += dt;
     this.uniforms.uCenter.value.copy(center);
   }

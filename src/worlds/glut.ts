@@ -1,9 +1,14 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Game } from '../game';
-import { installAtmosphericFog } from '../fog';
+import { boulderGeometry } from '../flora';
+import { setFog } from '../fog';
 import { clamp, smoothstep, TAU } from '../math';
 import { fbm, mulberry32 } from '../noise';
+import { lightField } from '../render/lightField';
+import { makeLook, type Look } from '../render/look';
+import { buildRidge } from '../render/ridge';
+import { reflective } from '../render/shared';
 import { makeFlame } from '../scenery';
 import { makeGlowTexture, makeSoftDotTexture, makeTerrainDetail } from '../textures';
 import { addWorldDetail, jitterGeometry, PLAY_RADIUS } from '../world';
@@ -17,7 +22,6 @@ import {
   liquidMaterial,
   makeField,
   makeLights,
-  makeRidge,
   makeWorldSky,
   pillarRing,
   scatter,
@@ -76,6 +80,20 @@ function carveLava(): LiquidField {
   return L;
 }
 
+const LOOK: Look = makeLook({
+  sunDir: SUN,
+  exposure: 1.02,
+  shaft: new THREE.Color(0xff6a30),
+  shaftPower: 0.55,
+  shaftFall: 0.1,
+  rays: new THREE.Color(0xff7a38),
+  raysPower: 0.42,
+  aoTint: new THREE.Color(0x1c0608),
+  bloom: 1.1,
+  lift: new THREE.Vector3(0.012, 0, 0.004),
+  gain: new THREE.Vector3(1.02, 0.99, 0.97),
+});
+
 const LAVA_GLSL = /* glsl */ `
   vec2 p = vW.xz * 0.2;
   vec2 flow = vec2(uTime * 0.045, uTime * 0.03);
@@ -122,8 +140,8 @@ export class GlutRealm implements Realm {
     const rng = mulberry32(5150);
     const detail = makeTerrainDetail();
 
-    installAtmosphericFog(SUN, new THREE.Color(0xff6a2a));
-    scene.fog = new THREE.FogExp2(FOG.getHex(), 0.0036);
+    setFog(SUN, new THREE.Color(0xe0582a), 0.012, 0.11, 0.38);
+    scene.fog = new THREE.FogExp2(FOG.getHex(), 0.0027);
     scene.background = FOG.clone();
 
     const sky = makeWorldSky(
@@ -202,7 +220,7 @@ export class GlutRealm implements Realm {
     this.buildProps(host, rng, detail.detail, placed);
     this.buildTitan(host, placed);
     const volcano = this.buildVolcano(scene);
-    makeRidge(scene, land, { peak: 110, lift: 12, rock: 0x14090b, lit: 0x4a1c16, cap: 0x2a1c22, capFrom: 90, capTo: 140, seed: 1400 });
+    buildRidge(scene, { base: (x, z) => land.bed(x, z), peak: 105, lift: 8, rock: 0x120a0d, lit: 0x54302c, cap: 0x3a2c30, capFrom: 40, capTo: 85, seed: 1400, sharp: 1.6 });
 
     const field = makeField(land, () => 0);
     const ashFall = new Weather(scene, field, { count: 1300, box: 54, height: 18, rise: -0.7, windX: 1.1, windZ: 0.5, size: [0.035, 0.1], colorA: 0x6a5c5c, colorB: 0x2a2224, alpha: 0.75, swirl: 0.9 });
@@ -212,6 +230,8 @@ export class GlutRealm implements Realm {
     const liquid = land.liquid;
     return {
       field,
+      look: LOOK,
+      sky,
       blocked: (x, z, r) => liquid.sdf(x, z) < r + 0.3 || this.vents.some((v) => (v.x - x) ** 2 + (v.z - z) ** 2 < (r + 1.4) ** 2),
       update: (dt, focus, camera) => {
         t += dt;
@@ -295,6 +315,7 @@ export class GlutRealm implements Realm {
       scene.add(stem, dish, coals, flame, glow);
       host.addCollider(x, z, 0.55, -0.4, 1.5);
       out.push({ glow, seed: i * 1.9 });
+      lightField.add(x, 2.1, z, 0xff6a24, 11, 2.6, 1);
     }
     return out;
   }
@@ -384,8 +405,8 @@ export class GlutRealm implements Realm {
     instanced(scene, tree, bark, trees);
 
     // ---- Felsen
-    const rockMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true });
-    addWorldDetail(rockMat, detail, { scale: 0.45, strength: 0.7, camFade: 2.2 });
+    const rockMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88 });
+    addWorldDetail(rockMat, detail, { scale: 0.4, strength: 0.75, camFade: 2.2, bump: 1 });
     const rocks: Inst[] = [];
     for (const s of scatter(rng, 110, 22, PLAY_RADIUS + 4, placed, 1.8, dry(2))) {
       const k = rng() < 0.14 ? 2.1 : 1;
@@ -396,10 +417,10 @@ export class GlutRealm implements Realm {
       rocks.push({ x: s.x, y, z: s.z, sx, sy, sz, ry: rng() * TAU, rx: rng() * 0.4, color: 0x44343a, k: 0.75 + rng() * 0.4 });
       host.addCollider(s.x, s.z, Math.max(sx, sz) * 0.76, y - sy * 1.4, y + sy * 1.2);
     }
-    instanced(scene, jitterGeometry(new THREE.IcosahedronGeometry(1, 2), 0.42, 43, 1.2), rockMat, rocks);
+    for (let v = 0; v < 3; v++) instanced(scene, boulderGeometry(43 + v * 7), rockMat, rocks.filter((_, i) => i % 3 === v));
 
     // ---- Obsidiansplitter (ohne Kollision)
-    const obsidian = new THREE.MeshStandardMaterial({ color: 0x1a0e22, roughness: 0.14, metalness: 0.65, flatShading: true, emissive: 0x2a0806 });
+    const obsidian = reflective(new THREE.MeshStandardMaterial({ color: 0x1a0e22, roughness: 0.12, metalness: 0.65, flatShading: true, emissive: 0x2a0806 }), 2.2);
     const shard = new THREE.ConeGeometry(0.22, 1.3, 4);
     shard.translate(0, 0.55, 0);
     const shards: Inst[] = [];

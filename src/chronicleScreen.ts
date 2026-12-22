@@ -6,6 +6,10 @@ import { TAU, clamp } from './math';
 import type { Meta } from './meta';
 import { relicIcon } from './relicIcons';
 import { ASPECTS, ASPECT_LIST, RARITY_NAME, RELICS, relicById, type RelicAspect, type RelicId } from './relics';
+import type { PostFX } from './postfx';
+import type { Room } from './render/room';
+import { buildLibrary } from './rooms/library';
+import { buildRelicModel } from './rooms/relicModels';
 import { makeGlowTexture } from './textures';
 import { runeDisc } from './vfx/magic';
 
@@ -23,6 +27,7 @@ export class ChronicleScreen {
   private root: HTMLDivElement;
   private tab: Tab = 'relics';
   private aspectFilter: RelicAspect | 'all' = 'all';
+  private viewSig = '';
   private chapterFilter: AchChapter | 'all' = 'all';
   private selected: RelicId = 'glutherz';
 
@@ -37,6 +42,9 @@ export class ChronicleScreen {
   private dustData: { x: number; y: number; z: number; s: number; p: number }[] = [];
   private glowTex = makeGlowTexture();
   private halo: THREE.Sprite;
+  private room: Room;
+  private setRoomColor: (c: THREE.Color) => void;
+  private lastDt = 0.016;
   private shownSig = '';
   private time = 0;
   private yaw = 0;
@@ -76,19 +84,12 @@ export class ChronicleScreen {
     });
 
     // ---- 3D-Szene aufbauen
-    this.scene.background = new THREE.Color(0x080710);
-    this.scene.fog = new THREE.Fog(0x080710, 10, 26);
-    this.scene.add(new THREE.HemisphereLight(0x9ca8e0, 0x201528, 1.15));
-    const key = new THREE.DirectionalLight(0xffe8c8, 2.2);
-    key.position.set(-4, 7, 6);
+    const library = buildLibrary(this.scene);
+    this.room = library.room;
+    this.setRoomColor = library.setColor;
     this.rimLight.position.set(5, 3, -5);
     this.accentLight.position.set(0, 1.4, 2.1);
-    this.scene.add(key, this.rimLight, this.accentLight);
-    this.camera.position.set(0, 1.55, 9.6);
-    this.camera.lookAt(0, 0.25, 0);
-
-    this.buildSanctuary();
-
+    this.scene.add(this.rimLight, this.accentLight);
     this.runeRing = runeDisc(0xffcf5a, 0.65, 1.5);
     this.runeRing.position.set(0, -0.58, 0);
     this.runeRing.scale.setScalar(2.3);
@@ -101,7 +102,7 @@ export class ChronicleScreen {
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         transparent: true,
-        opacity: 0.34,
+        opacity: 0.16,
       }),
     );
     this.halo.position.set(0, 1.05, -0.7);
@@ -136,40 +137,6 @@ export class ChronicleScreen {
     this.scene.add(this.dust);
   }
 
-  private buildSanctuary(): void {
-    const stone = new THREE.MeshStandardMaterial({ color: 0x262230, roughness: 0.92, flatShading: true });
-    const dark = new THREE.MeshStandardMaterial({ color: 0x16131d, roughness: 0.88, flatShading: true });
-    const gold = new THREE.MeshStandardMaterial({ color: 0xb99448, roughness: 0.32, metalness: 0.85 });
-
-    const put = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number) => {
-      const m = new THREE.Mesh(geo, mat);
-      m.position.set(x, y, z);
-      this.scene.add(m);
-      return m;
-    };
-
-    // Gestuftes Relikt-Podest
-    put(new THREE.CylinderGeometry(1.15, 1.35, 0.34, 8), stone, 0, -0.82, 0);
-    put(new THREE.CylinderGeometry(0.75, 0.96, 1.15, 8), dark, 0, -1.55, 0);
-    put(new THREE.CylinderGeometry(1.45, 1.7, 0.32, 8), stone, 0, -2.26, 0);
-    const band = put(new THREE.TorusGeometry(1.18, 0.035, 6, 28), gold, 0, -0.66, 0);
-    band.rotation.x = Math.PI / 2;
-
-    const floor = put(new THREE.CircleGeometry(18, 40), dark, 0, -2.44, 0);
-    floor.rotation.x = -Math.PI / 2;
-
-    // Hintergrund-Säulen im Halbkreis
-    for (let i = 0; i < 6; i++) {
-      const a = -Math.PI * 0.78 + (i / 5) * Math.PI * 0.56;
-      const r = 6.2;
-      const x = Math.sin(a) * r;
-      const z = -Math.cos(a) * r - 1.5;
-      put(new THREE.CylinderGeometry(0.32, 0.38, 6.8, 7), stone, x, 0.8, z);
-      put(new THREE.BoxGeometry(0.95, 0.28, 0.95), stone, x, -2.28, z);
-    }
-  }
-
-  /** Baut für jedes Relikt eine eigene kleine 3D-Skulptur. */
   /** Alte Skulpturen samt eigener Geometrien und Materialien freigeben. */
   private dropSculptures(): void {
     for (const old of [...this.holder.children]) {
@@ -184,113 +151,11 @@ export class ChronicleScreen {
   }
 
   /** Shader der Reliktkammer vorab übersetzen, damit das erste Öffnen nicht ruckelt. */
-  warmup(renderer: THREE.WebGLRenderer): void {
-    this.holder.add(this.buildRelicSculpture('glueckswuerfel', true));
-    renderer.compile(this.scene, this.camera);
+  warmup(postfx: PostFX): void {
+    this.holder.add(buildRelicModel(relicById('zeitscherbe'), true), buildRelicModel(relicById('schattenklon'), true));
+    postfx.compileRoom(this.scene, this.camera);
     // nicht freigeben: die Materialien halten die übersetzten Programme
     this.holder.clear();
-  }
-
-  private buildRelicSculpture(id: RelicId, discovered: boolean): THREE.Group {
-    const def = relicById(id);
-    const g = new THREE.Group();
-    const c = discovered ? def.color : 0x2a2736;
-    const main = new THREE.MeshStandardMaterial({
-      color: c,
-      emissive: discovered ? c : 0x161420,
-      emissiveIntensity: discovered ? 0.45 : 0.2,
-      roughness: discovered ? 0.28 : 0.78,
-      metalness: discovered ? 0.65 : 0.25,
-      flatShading: true,
-    });
-    const metal = new THREE.MeshStandardMaterial({
-      color: discovered ? 0xd8b45c : 0x262430,
-      roughness: 0.3,
-      metalness: 0.88,
-    });
-    const core = new THREE.MeshStandardMaterial({
-      color: discovered ? 0xffffff : 0x353245,
-      emissive: discovered ? c : 0x222030,
-      emissiveIntensity: discovered ? 1.5 : 0.25,
-      roughness: 0.2,
-    });
-
-    const add = (geo: THREE.BufferGeometry, mat: THREE.Material, p: [number, number, number] = [0, 0, 0], r: [number, number, number] = [0, 0, 0]) => {
-      const m = new THREE.Mesh(geo, mat);
-      m.position.set(p[0], p[1], p[2]);
-      m.rotation.set(r[0], r[1], r[2]);
-      g.add(m);
-      return m;
-    };
-
-    if (id.includes('krone') || id === 'winterkrone' || id === 'sonnenkrone') {
-      // Krone / Heiligenschein
-      add(new THREE.TorusGeometry(0.76, 0.12, 8, 24), metal, [0, -0.1, 0], [Math.PI / 2, 0, 0]);
-      for (let i = 0; i < 6; i++) {
-        const a = (i / 6) * TAU;
-        add(new THREE.ConeGeometry(0.14, 0.62, 4), i % 2 === 0 ? core : main, [Math.cos(a) * 0.74, 0.26, Math.sin(a) * 0.74]);
-      }
-      add(new THREE.OctahedronGeometry(0.32, 0), core, [0, 0.2, 0]);
-    } else if (id === 'blutkelch') {
-      add(new THREE.CylinderGeometry(0.62, 0.26, 0.72, 10), metal, [0, 0.35, 0]);
-      add(new THREE.CylinderGeometry(0.11, 0.14, 0.65, 8), metal, [0, -0.25, 0]);
-      add(new THREE.CylinderGeometry(0.45, 0.52, 0.14, 10), metal, [0, -0.6, 0]);
-      add(new THREE.SphereGeometry(0.36, 12, 10), core, [0, 0.62, 0]);
-    } else if (id === 'zwiegesicht') {
-      // zwei Gesichter, Rücken an Rücken
-      for (const side of [1, -1]) {
-        add(new THREE.SphereGeometry(0.62, 10, 8, 0, Math.PI * 2, 0, Math.PI / 2), side > 0 ? main : metal, [0, 0, side * 0.08], [(side * Math.PI) / 2, 0, 0]);
-        add(new THREE.OctahedronGeometry(0.13, 0), core, [-0.22, 0.14, side * 0.66]);
-        add(new THREE.OctahedronGeometry(0.13, 0), core, [0.22, 0.14, side * 0.66]);
-      }
-      add(new THREE.TorusGeometry(0.66, 0.07, 6, 28), metal);
-    } else if (id === 'opferdolch' || id === 'henkerbeil' || id === 'berserkerzahn' || id === 'vampirfang' || id === 'rauhreif') {
-      // Klinge / Fangzahn
-      add(new THREE.ConeGeometry(0.24, 1.55, 4), main, [0, 0.25, 0], [0, 0, 0.14]);
-      add(new THREE.BoxGeometry(0.86, 0.13, 0.18), metal, [0, -0.35, 0], [0, 0, 0.14]);
-      add(new THREE.CylinderGeometry(0.08, 0.09, 0.55, 7), metal, [0.06, -0.68, 0], [0, 0, 0.14]);
-      add(new THREE.OctahedronGeometry(0.16, 0), core, [0, -0.35, 0]);
-    } else if (id === 'glueckswuerfel') {
-      // Magischer Würfel
-      add(new THREE.BoxGeometry(1.05, 1.05, 1.05), main, [0, 0, 0], [0.55, 0.65, 0.2]);
-      add(new THREE.BoxGeometry(1.12, 1.12, 1.12), new THREE.MeshBasicMaterial({ color: c, wireframe: true, transparent: true, opacity: 0.6 }), [0, 0, 0], [0.55, 0.65, 0.2]);
-    } else if (id === 'donnerring' || id === 'frostkranz' || id === 'sturmkompass') {
-      // Ring + schwebende Splitter
-      add(new THREE.TorusGeometry(0.82, 0.09, 8, 28), metal, [0, 0, 0], [0.4, 0.3, 0]);
-      add(new THREE.TorusGeometry(0.55, 0.06, 8, 24), core, [0, 0, 0], [-0.6, 0.2, 0.5]);
-      for (let i = 0; i < 4; i++) {
-        const a = (i / 4) * TAU;
-        add(new THREE.OctahedronGeometry(0.2, 0), main, [Math.cos(a) * 0.9, Math.sin(a) * 0.45, Math.sin(a) * 0.4]);
-      }
-    } else if (id === 'zeitscherbe') {
-      // Sanduhr-Kristall
-      add(new THREE.ConeGeometry(0.56, 0.85, 6), main, [0, -0.45, 0]);
-      add(new THREE.ConeGeometry(0.56, 0.85, 6), main, [0, 0.45, 0], [Math.PI, 0, 0]);
-      add(new THREE.TorusGeometry(0.62, 0.06, 6, 20), metal, [0, 0.86, 0], [Math.PI / 2, 0, 0]);
-      add(new THREE.TorusGeometry(0.62, 0.06, 6, 20), metal, [0, -0.86, 0], [Math.PI / 2, 0, 0]);
-      add(new THREE.OctahedronGeometry(0.22, 0), core, [0, 0, 0]);
-    } else if (id === 'reifaegis' || id === 'dornenpanzer' || id === 'kristallspiegel' || id === 'schattenklon') {
-      // Schild / Spiegel
-      add(new THREE.CylinderGeometry(0.85, 0.72, 0.16, 6), main, [0, 0, 0], [Math.PI / 2, 0, 0]);
-      add(new THREE.TorusGeometry(0.84, 0.08, 6, 6), metal, [0, 0, 0]);
-      add(new THREE.OctahedronGeometry(0.32, 0), core, [0, 0, 0.14]);
-    } else if (id === 'seelenmagnet') {
-      add(new THREE.TorusGeometry(0.68, 0.18, 8, 22, Math.PI), main, [0, 0.15, 0], [0, 0, Math.PI]);
-      add(new THREE.BoxGeometry(0.36, 0.55, 0.36), metal, [-0.68, 0.4, 0]);
-      add(new THREE.BoxGeometry(0.36, 0.55, 0.36), metal, [0.68, 0.4, 0]);
-      add(new THREE.OctahedronGeometry(0.22, 0), core, [0, 0.5, 0]);
-    } else if (id === 'phoenixfeder' || id === 'windtanz') {
-      // Flügel / Feder
-      add(new THREE.ConeGeometry(0.26, 1.8, 5), main, [0, 0.1, 0], [0, 0, -0.22]);
-      add(new THREE.ConeGeometry(0.18, 1.3, 5), core, [0.22, 0.25, 0.06], [0, 0, -0.35]);
-      add(new THREE.ConeGeometry(0.16, 1.1, 5), metal, [-0.2, 0.18, -0.05], [0, 0, -0.1]);
-    } else {
-      // Kristall-Herz / Relikt-Kern
-      add(new THREE.IcosahedronGeometry(0.66, 0), main, [0, 0, 0]);
-      add(new THREE.TorusGeometry(0.95, 0.05, 6, 26), metal, [0, 0, 0], [0.55, 0.25, 0]);
-      add(new THREE.OctahedronGeometry(0.35, 0), core, [0, 0.85, 0]);
-    }
-    return g;
   }
 
   // ============================================================ Öffnen & Schließen
@@ -322,6 +187,7 @@ export class ChronicleScreen {
         return;
       case 'tab':
         this.tab = v as Tab;
+        this.root.scrollTop = 0;
         this.audio.uiClick();
         this.refresh();
         return;
@@ -579,11 +445,12 @@ export class ChronicleScreen {
     if (sig === this.shownSig) return;
     this.shownSig = sig;
     this.dropSculptures();
-    this.holder.add(this.buildRelicSculpture(this.selected, showReal));
+    this.holder.add(buildRelicModel(relicById(this.selected), showReal));
 
     const def = relicById(this.selected);
     const col = showReal ? def.color : 0x524b6b;
     this.accentLight.color.setHex(col);
+    this.setRoomColor(this.accentLight.color);
     (this.halo.material as THREE.SpriteMaterial).color.setHex(col);
     const rMat = this.runeRing.material as THREE.ShaderMaterial;
     if (rMat.uniforms?.uColor) rMat.uniforms.uColor.value.setHex(col);
@@ -591,12 +458,14 @@ export class ChronicleScreen {
 
   update(dt: number): void {
     this.time += dt;
+    this.lastDt = dt;
+    this.room.update(dt);
     this.spinVel += (0.55 - this.spinVel) * Math.min(1, dt * 3);
     if (this.dragX === null) this.yaw += this.spinVel * dt;
     this.holder.rotation.y = this.yaw;
     this.holder.position.y = 1.05 + Math.sin(this.time * 2.1) * 0.14;
     this.runeRing.rotation.y += dt * 0.45;
-    this.accentLight.intensity = 13 + Math.sin(this.time * 3.2) * 2.2;
+    this.accentLight.intensity = 5.5 + Math.sin(this.time * 3.2) * 0.9;
 
     const pos = this.dust.geometry.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < this.dustData.length; i++) {
@@ -608,13 +477,28 @@ export class ChronicleScreen {
     pos.needsUpdate = true;
   }
 
-  render(renderer: THREE.WebGLRenderer): void {
+  render(postfx: PostFX): void {
     const w = window.innerWidth;
     const h = window.innerHeight;
-    if (Math.abs(this.camera.aspect - w / h) > 0.001) {
+    // Hochformat: Relikt in die Lücke zwischen Liste und Beschreibung rücken
+    const gap = w < h ? this.root.querySelector('#chr-stage')?.getBoundingClientRect() : undefined;
+    const top = gap && gap.height > 40 ? gap.top + gap.height / 2 : -1;
+    const sig = `${w}x${h}:${Math.round(top)}`;
+    if (sig !== this.viewSig) {
+      this.viewSig = sig;
       this.camera.aspect = w / h;
+      if (gap && top > 0) {
+        const dist = Math.min(14.5, (3.1 * h) / gap.height / (2 * Math.tan((this.camera.fov * Math.PI) / 360)));
+        this.camera.position.set(0, 1.9, dist);
+        this.camera.lookAt(0, 0.75, 0);
+        this.camera.setViewOffset(w, h, 0, h / 2 - top, w, h);
+      } else {
+        this.camera.position.set(0, 1.55, 9.6);
+        this.camera.lookAt(0, 0.25, 0);
+        this.camera.clearViewOffset();
+      }
       this.camera.updateProjectionMatrix();
     }
-    renderer.render(this.scene, this.camera);
+    this.room.render(postfx, this.camera, this.lastDt);
   }
 }

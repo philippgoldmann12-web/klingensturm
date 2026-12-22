@@ -3,8 +3,11 @@ import type { AudioSys } from './audio';
 import { conflicts, modById, modDiagram, MODS, type ModId } from './forge';
 import { icon } from './icons';
 import { craftCost, LEVEL_DAMAGE, LEVEL_SLOTS, material, MATERIALS, MAX_LEVEL, upgradeCost, type Cost, type MatId, type Meta } from './meta';
-import { TAU, clamp, lerp } from './math';
+import { TAU, lerp } from './math';
 import { makeCharMaterial } from './models';
+import type { PostFX } from './postfx';
+import type { Room } from './render/room';
+import { buildSmithyRoom } from './rooms/smithy';
 import { makeGlowTexture } from './textures';
 import { spectralMaterial } from './vfx/magic';
 import { STARTER_WEAPONS, WEAPONS, weaponById, type WeaponCat, type WeaponDef } from './weapons';
@@ -42,8 +45,9 @@ export class ForgeScreen {
   private runes = new THREE.Group();
   private hammer: THREE.Group;
   private weaponLight = new THREE.PointLight(0xffffff, 10, 8, 1.6);
-  private fire = new THREE.PointLight(0xff7a2a, 34, 14, 1.5);
-  private coals: THREE.Mesh[] = [];
+  private fire = new THREE.PointLight(0xff8a3c, 26, 14, 1.5);
+  private room: Room;
+  private lastDt = 0.016;
   private embers: THREE.Points;
   private emberData: { x: number; y: number; z: number; s: number; p: number }[] = [];
   private sparks: Spark[] = [];
@@ -114,21 +118,12 @@ export class ForgeScreen {
     });
 
     // ---- Werkstatt
-    this.scene.background = new THREE.Color(0x07060a);
-    this.scene.fog = new THREE.Fog(0x07060a, 11, 24);
-    this.scene.add(new THREE.HemisphereLight(0x9aa6d8, 0x2a140c, 1.1));
-    const key = new THREE.DirectionalLight(0xffe2c0, 2.4);
-    key.position.set(-4, 6, 6);
-    this.scene.add(key);
-    const back = new THREE.DirectionalLight(0x6a8cff, 1.6);
-    back.position.set(5, 3, -4);
-    this.scene.add(back);
-    this.fire.position.set(0, -0.4, -3.1);
+    this.room = buildSmithyRoom(this.scene);
+    this.fire.position.set(0, -0.8, -3.5);
     this.weaponLight.position.set(0, 1.4, 1.4);
     this.scene.add(this.fire, this.weaponLight);
     this.camera.position.set(0, 1.5, 10.6);
     this.camera.lookAt(0, 0.02, 0);
-    this.buildWorkshop();
 
     this.glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glowTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.3 }));
     this.glow.position.set(0, 1.15, -0.8);
@@ -151,51 +146,6 @@ export class ForgeScreen {
     this.sparkPoints = new THREE.Points(sparkGeo, pointMat(0xffe0a0, 0.19));
     this.sparkPoints.frustumCulled = false;
     this.scene.add(this.embers, this.sparkPoints);
-  }
-
-  private buildWorkshop(): void {
-    const iron = new THREE.MeshStandardMaterial({ color: 0x454954, metalness: 0.85, roughness: 0.4 });
-    const wood = new THREE.MeshStandardMaterial({ color: 0x3e2a1c, roughness: 0.9, flatShading: true });
-    const stone = new THREE.MeshStandardMaterial({ color: 0x2b2730, roughness: 0.95, flatShading: true });
-    const put = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number) => {
-      const m = new THREE.Mesh(geo, mat);
-      m.position.set(x, y, z);
-      this.scene.add(m);
-      return m;
-    };
-    // Amboss auf einem Holzblock
-    put(new THREE.BoxGeometry(2.3, 0.42, 0.95), iron, 0, -0.72, 0);
-    const horn = put(new THREE.ConeGeometry(0.21, 1.05, 18), iron, -1.66, -0.72, 0);
-    horn.rotation.z = Math.PI / 2;
-    put(new THREE.BoxGeometry(1.1, 0.55, 0.62), iron, 0, -1.18, 0);
-    put(new THREE.BoxGeometry(1.75, 0.3, 1.02), iron, 0, -1.55, 0);
-    put(new THREE.CylinderGeometry(1.08, 1.25, 1.15, 11), wood, 0, -2.27, 0);
-    const floor = put(new THREE.CircleGeometry(16, 40), stone, 0, -2.85, 0);
-    floor.rotation.x = -Math.PI / 2;
-    // Esse: gemauerter Bogen mit Glut darin
-    for (let i = 0; i <= 12; i++) {
-      const a = (i / 12) * Math.PI;
-      const b = put(new THREE.BoxGeometry(0.85, 0.62, 0.9), stone, Math.cos(a) * 2.75, -0.45 + Math.sin(a) * 2.6, -3.9);
-      b.rotation.z = a - Math.PI / 2;
-      b.scale.setScalar(0.94 + (i % 3) * 0.06);
-    }
-    for (const x of [-2.75, 2.75]) for (let y = -2.5; y < -0.6; y += 0.66) put(new THREE.BoxGeometry(0.85, 0.6, 0.9), stone, x, y, -3.9);
-    put(new THREE.BoxGeometry(5.4, 0.55, 1.4), stone, 0, -2.25, -3.9);
-    const inner = new THREE.Mesh(
-      new THREE.CircleGeometry(2.5, 36),
-      new THREE.MeshBasicMaterial({ map: this.glowTex, color: 0xff5a14, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }),
-    );
-    inner.position.set(0, -0.6, -4.35);
-    inner.scale.set(1.1, 1.15, 1);
-    this.scene.add(inner);
-    const coalGeo = new THREE.IcosahedronGeometry(0.2, 0);
-    for (let i = 0; i < 46; i++) {
-      const m = put(coalGeo, new THREE.MeshBasicMaterial({ color: 0xff6a1a }), (Math.random() - 0.5) * 4.2, -1.9 + Math.random() * 0.3, -3.9 + Math.random() * 0.6);
-      m.rotation.set(Math.random() * 3, Math.random() * 3, 0);
-      m.scale.setScalar(0.5 + Math.random());
-      m.userData.p = Math.random() * TAU;
-      this.coals.push(m);
-    }
   }
 
   private buildHammer(): THREE.Group {
@@ -584,6 +534,8 @@ export class ForgeScreen {
   update(dt: number): void {
     if (!this.isOpen) return;
     this.time += dt;
+    this.lastDt = dt;
+    this.room.update(dt);
     const def = weaponById(this.selected);
     const key = `${def.id}:${this.meta.isUnlocked(def.id)}`;
     if (key !== this.shownId) {
@@ -633,8 +585,7 @@ export class ForgeScreen {
     }
 
     const flicker = 1 + Math.sin(this.time * 11) * 0.07 + Math.sin(this.time * 27) * 0.05;
-    this.fire.intensity = 34 * flicker;
-    for (const c of this.coals) (c.material as THREE.MeshBasicMaterial).color.setHSL(0.045 + Math.sin(this.time * 1.7 + c.userData.p) * 0.02, 1, clamp(0.32 + Math.sin(this.time * 3.1 + c.userData.p) * 0.2, 0.1, 0.6));
+    this.fire.intensity = 24 * flicker;
     (this.glow.material as THREE.SpriteMaterial).opacity = 0.2 + Math.sin(this.time * 2) * 0.04 + (1 - this.reveal) * 0.6;
 
     const ep = this.embers.geometry.attributes.position as THREE.BufferAttribute;
@@ -660,7 +611,7 @@ export class ForgeScreen {
     sp.needsUpdate = true;
   }
 
-  render(renderer: THREE.WebGLRenderer): void {
+  render(postfx: PostFX): void {
     // Amboss mittig in den freien Bereich zwischen den Tafeln rücken
     const w = window.innerWidth;
     const h = window.innerHeight;
@@ -668,7 +619,6 @@ export class ForgeScreen {
     this.camera.aspect = w / h;
     this.camera.setViewOffset(w, h, w / 2 - (stage.left + stage.width / 2), 0, w, h);
     this.camera.updateProjectionMatrix();
-    renderer.setRenderTarget(null);
-    renderer.render(this.scene, this.camera);
+    this.room.render(postfx, this.camera, this.lastDt);
   }
 }

@@ -22,7 +22,7 @@
   position: absolute;
   left: 0;
   right: 0;
-  height: 7vh;
+  height: 4.6vh;
   background: #05030a;
   transform: scaleY(0);
 }
@@ -108,11 +108,11 @@
   animation-delay: 0.75s;
 }
 
+/* ohne Unschärfe: für jede Stufe davon müsste der Browser ein eigenes Programm übersetzen (4 × 50 ms Stillstand) */
 @keyframes bc-in {
   from {
     opacity: 0;
-    transform: translateX(-46px);
-    filter: blur(6px);
+    transform: translateX(-64px) skewX(-10deg);
   }
 }
 
@@ -150,4 +150,39 @@
 /* Die Gegnervorstellung wartet hinter der Titelkarte nicht im Bild */
 body:has(.bosscard.show) .enemy-intro {
   opacity: 0;
+}
+
+/* Lichtstreifen, der beim Auftritt einmal quer durchs Bild fährt */
+.bosscard::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 38vw;
+  background: linear-gradient(100deg, transparent 20%, color-mix(in srgb, var(--boss, #ff6a5a) 40%, transparent) 50%, transparent 80%);
+  transform: translateX(-60vw) skewX(-18deg);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.bosscard.show::before {
+  animation: bcSweep 0.9s cubic-bezier(0.3, 0.7, 0.3, 1) 0.05s;
+}
+
+@keyframes bcSweep {
+  0% {
+    opacity: 0.9;
+    transform: translateX(-60vw) skewX(-18deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(120vw) skewX(-18deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bosscard.show::before {
+    animation: none;
+  }
 }

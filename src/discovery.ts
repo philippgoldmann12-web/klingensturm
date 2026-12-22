@@ -22,7 +22,7 @@ export class Discovery {
     this.relics = new RelicSystem(game.scene);
     this.landmarks = new LandmarkManager(game);
     this.screen = new ChronicleScreen(this.chronicle, game.meta, game.audio, () => this.closeChronicle());
-    this.screen.warmup(game.renderer);
+    this.screen.warmup(game.postfx);
     this.menuHint();
   }
 

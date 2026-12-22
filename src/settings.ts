@@ -1,12 +1,13 @@
 import './settings.css';
 
-export type QualityLevel = 'low' | 'medium' | 'high';
+export type QualityLevel = 'low' | 'medium' | 'high' | 'ultra';
 export type ShakeLevel = 0 | 0.5 | 1;
 
 export interface GameSettings {
   masterVolume: number;
   sfxVolume: number;
   ambienceVolume: number;
+  musicVolume: number;
   muted: boolean;
   /** Faktor auf die Grund-Mausempfindlichkeit (1.0 = Standard) */
   sensitivity: number;
@@ -15,6 +16,8 @@ export interface GameSettings {
   shake: ShakeLevel;
   damageNumbers: boolean;
   quality: QualityLevel;
+  /** Auflösung bei Rucklern automatisch senken */
+  autoScale: boolean;
   showFps: boolean;
 }
 
@@ -26,12 +29,14 @@ export const DEFAULT_SETTINGS: Readonly<GameSettings> = {
   masterVolume: 0.85,
   sfxVolume: 1,
   ambienceVolume: 1,
+  musicVolume: 0.7,
   muted: false,
   sensitivity: 1,
   fov: 62,
   shake: 1,
   damageNumbers: true,
   quality: 'high',
+  autoScale: true,
   showFps: false,
 };
 
@@ -48,7 +53,7 @@ function parseShake(v: unknown, fallback: ShakeLevel): ShakeLevel {
 }
 
 function parseQuality(v: unknown, fallback: QualityLevel): QualityLevel {
-  if (v === 'low' || v === 'medium' || v === 'high') return v;
+  if (v === 'low' || v === 'medium' || v === 'high' || v === 'ultra') return v;
   return fallback;
 }
 
@@ -72,12 +77,14 @@ export function loadSettings(): GameSettings {
         out.masterVolume = clampNum(p.masterVolume, 0, 1, out.masterVolume);
         out.sfxVolume = clampNum(p.sfxVolume, 0, 1, out.sfxVolume);
         out.ambienceVolume = clampNum(p.ambienceVolume, 0, 1, out.ambienceVolume);
+        out.musicVolume = clampNum(p.musicVolume, 0, 1, out.musicVolume);
         if (typeof p.muted === 'boolean') out.muted = p.muted;
         out.sensitivity = clampNum(p.sensitivity, 0.4, 2.5, out.sensitivity);
         out.fov = Math.round(clampNum(p.fov, 50, 85, out.fov));
         out.shake = parseShake(p.shake, out.shake);
         if (typeof p.damageNumbers === 'boolean') out.damageNumbers = p.damageNumbers;
         out.quality = parseQuality(p.quality, out.quality);
+        if (typeof p.autoScale === 'boolean') out.autoScale = p.autoScale;
         if (typeof p.showFps === 'boolean') out.showFps = p.showFps;
       }
       return out;
@@ -108,14 +115,16 @@ export interface SettingsHooks {
   onChange(s: GameSettings): void;
   onPreviewSfx(): void;
   onPreviewAmbience(): void;
+  onPreviewMusic(): void;
   onClick(): void;
   onClose(): void;
 }
 
 const QUALITY_INFO: Record<QualityLevel, string> = {
-  low: 'Ohne Schatten & Bloom · reduzierte Auflösung (höchste Bildrate)',
-  medium: 'Mittlere Schatten & Bloom · ausgewogene Auflösung',
-  high: 'Volle Schatten, Bloom & hohe Auflösung',
+  low: 'Ohne Schatten und Bloom · geringe Auflösung (höchste Bildrate)',
+  medium: 'Schatten, Verdeckung, Bloom und echtes Effektlicht',
+  high: 'Dazu Lichtstrahlen, Spiegelungen, Kontaktschatten und Tiefenschärfe',
+  ultra: 'Alles in feinster Stufe – für starke Grafikkarten',
 };
 
 /**
@@ -131,18 +140,21 @@ export class SettingsScreen {
   private slMaster!: HTMLInputElement;
   private slSfx!: HTMLInputElement;
   private slAmb!: HTMLInputElement;
+  private slMusic!: HTMLInputElement;
   private slSens!: HTMLInputElement;
   private slFov!: HTMLInputElement;
 
   private valMaster!: HTMLSpanElement;
   private valSfx!: HTMLSpanElement;
   private valAmb!: HTMLSpanElement;
+  private valMusic!: HTMLSpanElement;
   private valSens!: HTMLSpanElement;
   private valFov!: HTMLSpanElement;
 
   private btnMute!: HTMLButtonElement;
   private btnDmg!: HTMLButtonElement;
   private btnFps!: HTMLButtonElement;
+  private btnAuto!: HTMLButtonElement;
 
   constructor(private hooks: SettingsHooks) {
     this.data = loadSettings();
@@ -184,6 +196,10 @@ export class SettingsScreen {
               <div class="set-top"><span>Ambiente &amp; Welt</span><span class="set-val" id="val-amb"></span></div>
               <input type="range" id="sl-amb" min="0" max="100" step="5" />
             </label>
+            <label class="set-slider-row">
+              <div class="set-top"><span>Musik</span><span class="set-val" id="val-music"></span></div>
+              <input type="range" id="sl-music" min="0" max="100" step="5" />
+            </label>
           </section>
 
           <section class="set-sec">
@@ -218,6 +234,7 @@ export class SettingsScreen {
                 <button type="button" data-val="low">Niedrig</button>
                 <button type="button" data-val="medium">Mittel</button>
                 <button type="button" data-val="high">Hoch</button>
+                <button type="button" data-val="ultra">Ultra</button>
               </div>
             </div>
 
@@ -230,6 +247,11 @@ export class SettingsScreen {
               <div class="set-row">
                 <div class="set-lbl"><b>FPS-Anzeige</b><small>Bildrate klein oben rechts</small></div>
                 <button type="button" class="set-toggle" id="set-fps"></button>
+              </div>
+
+              <div class="set-row">
+                <div class="set-lbl"><b>Flüssig halten</b><small>Senkt bei Rucklern kurz die Auflösung</small></div>
+                <button type="button" class="set-toggle" id="set-auto"></button>
               </div>
             </div>
           </section>
@@ -248,16 +270,19 @@ export class SettingsScreen {
     this.slMaster = $('sl-master');
     this.slSfx = $('sl-sfx');
     this.slAmb = $('sl-amb');
+    this.slMusic = $('sl-music');
     this.slSens = $('sl-sens');
     this.slFov = $('sl-fov');
     this.valMaster = $('val-master');
     this.valSfx = $('val-sfx');
     this.valAmb = $('val-amb');
+    this.valMusic = $('val-music');
     this.valSens = $('val-sens');
     this.valFov = $('val-fov');
     this.btnMute = $('set-mute');
     this.btnDmg = $('set-dmg');
     this.btnFps = $('set-fps');
+    this.btnAuto = $('set-auto');
     this.qualityHint = $('set-qual-hint');
 
     // Klicks im Dialog dürfen nie das Pausenmenü darunter fortsetzen
@@ -290,6 +315,10 @@ export class SettingsScreen {
       this.data.ambienceVolume = v / 100;
       if (v > 0 && this.data.muted) this.data.muted = false;
     }, () => this.hooks.onPreviewAmbience());
+    bindSlider(this.slMusic, (v) => {
+      this.data.musicVolume = v / 100;
+      if (v > 0 && this.data.muted) this.data.muted = false;
+    }, () => this.hooks.onPreviewMusic());
 
     bindSlider(this.slSens, (v) => {
       this.data.sensitivity = clampNum(v, 0.4, 2.5, 1);
@@ -308,6 +337,12 @@ export class SettingsScreen {
     this.btnDmg.addEventListener('click', () => {
       this.hooks.onClick();
       this.data.damageNumbers = !this.data.damageNumbers;
+      this.commit();
+    });
+
+    this.btnAuto.addEventListener('click', () => {
+      this.hooks.onClick();
+      this.data.autoScale = !this.data.autoScale;
       this.commit();
     });
 
@@ -421,18 +456,21 @@ export class SettingsScreen {
     this.slMaster.value = String(Math.round(s.masterVolume * 100));
     this.slSfx.value = String(Math.round(s.sfxVolume * 100));
     this.slAmb.value = String(Math.round(s.ambienceVolume * 100));
+    this.slMusic.value = String(Math.round(s.musicVolume * 100));
     this.slSens.value = s.sensitivity.toFixed(2);
     this.slFov.value = String(s.fov);
 
     this.valMaster.textContent = s.muted ? 'Stumm' : `${Math.round(s.masterVolume * 100)} %`;
     this.valSfx.textContent = `${Math.round(s.sfxVolume * 100)} %`;
     this.valAmb.textContent = `${Math.round(s.ambienceVolume * 100)} %`;
+    this.valMusic.textContent = `${Math.round(s.musicVolume * 100)} %`;
     this.valSens.textContent = `${s.sensitivity.toFixed(2).replace('.', ',')}×`;
     this.valFov.textContent = `${s.fov}°`;
 
     this.setSliderFill(this.slMaster, s.muted ? 0 : s.masterVolume);
     this.setSliderFill(this.slSfx, s.sfxVolume);
     this.setSliderFill(this.slAmb, s.ambienceVolume);
+    this.setSliderFill(this.slMusic, s.musicVolume);
     this.setSliderFill(this.slSens, (s.sensitivity - 0.4) / (2.5 - 0.4));
     this.setSliderFill(this.slFov, (s.fov - 50) / (85 - 50));
 
@@ -443,6 +481,10 @@ export class SettingsScreen {
     this.btnDmg.textContent = s.damageNumbers ? 'An' : 'Aus';
     this.btnDmg.classList.toggle('on', s.damageNumbers);
     this.btnDmg.setAttribute('aria-pressed', String(s.damageNumbers));
+
+    this.btnAuto.textContent = s.autoScale ? 'An' : 'Aus';
+    this.btnAuto.classList.toggle('on', s.autoScale);
+    this.btnAuto.setAttribute('aria-pressed', String(s.autoScale));
 
     this.btnFps.textContent = s.showFps ? 'An' : 'Aus';
     this.btnFps.classList.toggle('on', s.showFps);

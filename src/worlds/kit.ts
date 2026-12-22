@@ -3,6 +3,7 @@ import { makeArenaTextures } from '../arenaFloor';
 import type { TerrainField } from '../grass';
 import { clamp, smoothstep, TAU } from '../math';
 import { fbm, mulberry32 } from '../noise';
+import { pointHeight, reflective } from '../render/shared';
 import { ARENA_RADIUS, MAP_RADIUS, PLAY_RADIUS, TERRAIN_SEG, TERRAIN_SIZE } from '../world';
 
 /** Gemeinsamer Baukasten der neuen Welten: Gelände, Flüssigkeiten, Himmel, Wetter. */
@@ -195,6 +196,26 @@ export function makeField(land: Landscape, density: (x: number, z: number, h: nu
   tex.magFilter = tex.minFilter = THREE.LinearFilter;
   tex.needsUpdate = true;
   return { texture: tex, size: N, extent: TERRAIN_SIZE };
+}
+
+/** Uferabstand und Spiegelhöhe als Textur (1-m-Raster) – damit die Bildkette weiß, wo es spiegelt. */
+export function liquidTexture(land: Landscape): THREE.DataTexture {
+  const N = TERRAIN_SIZE;
+  const data = new Uint16Array(N * N * 2);
+  const toHalf = THREE.DataUtils.toHalfFloat;
+  for (let j = 0; j < N; j++) {
+    for (let i = 0; i < N; i++) {
+      const x = i + 0.5 - N / 2;
+      const z = j + 0.5 - N / 2;
+      const d = land.liquid.sdf(x, z);
+      data[(j * N + i) * 2] = toHalf(clamp(d, -8, 4));
+      data[(j * N + i) * 2 + 1] = toHalf(d < 3 ? land.surface(x, z) : -50);
+    }
+  }
+  const tex = new THREE.DataTexture(data, N, N, THREE.RGFormat, THREE.HalfFloatType);
+  tex.magFilter = tex.minFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
 }
 
 export const SHADER_NOISE = /* glsl */ `
@@ -509,78 +530,6 @@ export function makeWorldSky(scene: THREE.Scene, o: SkyOpts, time: { value: numb
   return mesh;
 }
 
-// ================================================================ Horizont
-export interface RidgeOpts {
-  peak: number;
-  lift: number;
-  rock: number;
-  lit: number;
-  cap: number;
-  capFrom: number;
-  capTo: number;
-  seed: number;
-  /** Exponent: höher = spitzere Gipfel */
-  sharp?: number;
-}
-
-export function makeRidge(scene: THREE.Scene, land: Landscape, o: RidgeOpts): void {
-  const R0 = 212;
-  const R1 = 720;
-  const radial = 26;
-  const ang = 260;
-  const verts: number[] = [];
-  const colors: number[] = [];
-  const index: number[] = [];
-  const rock = new THREE.Color(o.rock);
-  const lit = new THREE.Color(o.lit);
-  const cap = new THREE.Color(o.cap);
-  const c = new THREE.Color();
-  const ridge = (x: number, z: number) => {
-    let s = 0;
-    let amp = 0.5;
-    let f = 0.0065;
-    let norm = 0;
-    for (let k = 0; k < 5; k++) {
-      const n = 1 - Math.abs(fbm(x * f + 31, z * f - 17, 1, o.seed + k) * 2 - 1);
-      s += amp * n * n;
-      norm += amp;
-      amp *= 0.5;
-      f *= 2.1;
-    }
-    return s / norm;
-  };
-  for (let j = 0; j <= radial; j++) {
-    const r = R0 + (R1 - R0) * Math.pow(j / radial, 1.6);
-    for (let i = 0; i < ang; i++) {
-      const a = (i / ang) * TAU;
-      const x = Math.cos(a) * r;
-      const z = Math.sin(a) * r;
-      const env = smoothstep(R0, 290, r) * (1 - smoothstep(520, R1, r) * 0.6);
-      const rn = ridge(x, z);
-      const base = r < 300 ? land.bed(x, z) * (1 - smoothstep(R0, 290, r)) : 0;
-      const y = base + Math.pow(rn, o.sharp ?? 1.7) * o.peak * env + env * o.lift - (r > 600 ? (r - 600) * 0.15 : 0);
-      verts.push(x, y, z);
-      c.copy(rock).lerp(lit, clamp(rn * 1.2 - 0.2, 0, 1)).lerp(cap, smoothstep(o.capFrom, o.capTo, y + rn * 12));
-      colors.push(c.r, c.g, c.b);
-    }
-  }
-  for (let j = 0; j < radial; j++) {
-    for (let i = 0; i < ang; i++) {
-      const a = j * ang + i;
-      const b = j * ang + ((i + 1) % ang);
-      const d = (j + 1) * ang + i;
-      const e = (j + 1) * ang + ((i + 1) % ang);
-      index.push(a, d, b, b, d, e);
-    }
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  geo.setIndex(index);
-  geo.computeVertexNormals();
-  scene.add(new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: true })));
-}
-
 // ================================================================ Licht
 export interface LightOpts {
   sky: number;
@@ -687,7 +636,7 @@ export class Weather {
       uField: { value: field.texture },
       uFieldSize: { value: field.size },
       uFieldExtent: { value: field.extent },
-      uPixel: { value: Math.min(window.devicePixelRatio, 1.5) * window.innerHeight * 0.75 },
+      uPixel: pointHeight,
       uAlpha: { value: o.alpha },
       uColA: { value: new THREE.Color(o.colorA).multiplyScalar(boost) },
       uColB: { value: new THREE.Color(o.colorB).multiplyScalar(boost) },
@@ -721,7 +670,7 @@ export class Weather {
           float ends = smoothstep(0.0, 0.6, y) * (1.0 - smoothstep(H * 0.75, H, y));
           float tw = 1.0 - ${(o.twinkle ?? 0).toFixed(2)} * (0.5 + 0.5 * sin(uTime * (2.0 + aData.w * 3.0) + ph * 3.0));
           vCol = vec4(mix(uColA, uColB, aData.z), edge * ends * tw * uAlpha * smoothstep(1.2, 5.0, -mv.z));
-          gl_PointSize = min(64.0, aData.y * uPixel / max(-mv.z, 0.5));
+          gl_PointSize = min(64.0, aData.y * uPixel * 0.75 / max(-mv.z, 0.5));
         }
       `,
       fragmentShader: /* glsl */ `
@@ -886,6 +835,7 @@ export function arenaFloor(scene: THREE.Scene, detail: THREE.Texture, o: ArenaOp
     roughness: o.roughness,
     metalness: 0.04,
   });
+  reflective(mat, 0.4);
   const e = new THREE.Color(o.edge);
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.tFDetail = { value: detail };

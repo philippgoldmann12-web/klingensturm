@@ -71,12 +71,28 @@ Auf Handys und Tablets schaltet Klingensturm automatisch in den **Touch-Modus** 
 
 Über **Einstellungen** im Hauptmenü oder Pausenmenü (Taste `O`) lassen sich alle Optionen dauerhaft anpassen – alle Änderungen wirken sofort:
 
-- **Klang:** Ton ein/aus (`M`), getrennte Regler für Gesamt-, Effekte- und Ambiente-Lautstärke mit Beispielton beim Loslassen. Beim Tab-Wechsel pausiert der Ton automatisch.
+- **Klang:** Ton ein/aus (`M`), getrennte Regler für Gesamt-, Effekte-, Ambiente- und Musik-Lautstärke mit Beispielton beim Loslassen. Beim Tab-Wechsel pausiert der Ton automatisch.
 - **Steuerung & Kamera:** Mausempfindlichkeit (0,4× bis 2,5×), Sichtfeld / FOV (50° bis 85°) und Kamerawackeln (Aus / Halb / Voll).
-- **Grafik & Anzeige:** Grafikqualität (Niedrig / Mittel / Hoch – regelt Auflösung, Schatten und Bloom zur Laufzeit), Schadenszahlen an/aus sowie eine optionale FPS-Anzeige oben rechts.
+- **Grafik & Anzeige:** Grafikqualität (Niedrig / Mittel / Hoch / Ultra, wirkt sofort), *Flüssig halten* (senkt bei Rucklern kurz die innere Auflösung), Schadenszahlen an/aus sowie eine optionale FPS-Anzeige oben rechts.
 - **Standardwerte:** setzt alle Optionen mit einem Klick zurück.
 
 Nach dem Tod oder Abbruch geht es ohne Neuladen der Seite direkt ins Hauptmenü, in die Schmiede oder per *Nochmal spielen* sofort in die nächste Runde.
+
+## Grafik, Wetter und Musik
+
+- **Licht:** Jedes Feuer, jeder Kristall und jede Explosion beleuchtet Boden, Bäume und Figuren. Lichtstrahlen fallen durch Dunst und Baumkronen, Umgebungsverdeckung und Kontaktschatten geben allem Bodenhaftung.
+- **Spiegelungen:** Eis, Moorwasser und nasser Stein spiegeln die Szene, Metall spiegelt den aktuellen Himmel.
+- **Tageszeiten und Wetter** (Zwielichtheide): Jede Welle hat eine eigene Stimmung – goldener Abend, Sonnenuntergang, Blaue Stunde, Vollmond, Gewitter, Nebel, Morgen, Sonnenregen, violette Dämmerung und Blutmond. Bei Regen wird der Boden nass, Blitze erhellen die Szene.
+- **Natur:** dichtes Gras mit durchscheinendem Gegenlicht, Laubbäume und Tannen aus einzelnen Blättern und Zweigen, Büsche, Blumen, Farne, Felsen mit Bruchkanten.
+- **Menüräume:** Schmiede, Heldenhalle, Chronik und Weltenwahl sind ausgebaute 3D-Orte. Jedes der 30 Relikte ist eine eigene Skulptur, jede Welt eine schwebende Insel.
+- **Musik:** Jede Welt hat ihr eigenes, live erzeugtes Stück. Es wird im Kampf dichter und bekommt beim Boss eine eigene Lage.
+
+| Stufe | Gedacht für |
+| --- | --- |
+| Niedrig | schwache Geräte: ohne Schatten und Bloom |
+| Mittel | Handys und Tablets (dort voreingestellt) |
+| Hoch | Desktop-Grafikkarten (voreingestellt), 60 Bilder/s bei 2560×1440 auf einer GTX 1060 |
+| Ultra | starke Grafikkarten: volle Auflösung, 4096er-Schatten, feinste Lichtstrahlen und Spiegelungen |
 
 ## Kampfgefühl
 
@@ -347,17 +363,23 @@ In der Cheat-Konsole: `spawn alle` oder z. B. `spawn wurm 3`.
 - `src/relics.ts` · `src/landmarks.ts` · `src/chronicle*.ts` · `src/discovery.ts` – Relikte, Orte, Chronik
 - `src/arsenal*.ts` · `src/rites.ts` · `src/riteModels.ts` – die neuen Waffen und Superattacken
 - `src/world.ts` – Terrain-Shader, Bäume, Felsen, Säulen, Feuerschalen, Gebirgsring, Kollisionen
-- `src/arenaFloor.ts` / `src/scenery.ts` – Arenaboden (Steinplatten, Runen), Himmel mit Polarlicht, Flammen, Banner
+- `src/arenaFloor.ts` / `src/scenery.ts` – Arenaboden (Steinplatten, Runen), Flammen, Banner
+- `src/sky.ts` / `src/daytime.ts` – Himmel (Wolken, Sterne, Mond, Polarlicht, Regenbogen) und die zehn Tageszeiten samt Wetter
+- `src/flora.ts` – Bäume, Büsche, Blumen und Felsen
+- `src/rooms/` – Heldenhalle, Schmiede, Reliktkammer und die 30 Relikt-Skulpturen
+- `src/music/` – Komposition und Klangerzeugung der Musik
 - `src/footing.ts` – goldener Standring unter dem Spieler
 - `src/grass.ts` – GPU-Gras (~78 000 Halme) mit Wind und Spieler-Verdrängung
 - `src/ambient.ts` – Staub, Pollen und Glühwürmchen
 - `src/fog.ts` – Höhennebel mit Sonnen-Streulicht (ersetzt den Standardnebel)
-- `src/postfx.ts` – Bloom, Farbkorrektur, Vignette, Filmkorn, Druckwellen-Verzerrung, Radialunschärfe, Zeitlupen-Tönung
+- `src/postfx.ts` – Bildaufbau: Szene, Lichtfeld, Spiegelungen, Bloom, Tiefenunschärfe, Farbkorrektur, Druckwellen-Verzerrung
+- `src/render/` – Bausteine dafür: Shader, Lichtfeld, Stimmung pro Welt, Regen, Bergkette, Menüräume, automatische Auflösung
 - `src/time.ts` – Zeitlupe
 - `src/camera.ts` – Kamerawackeln, Kamerastoß und Zoom-Impuls
 - `src/effects.ts` / `src/vfx/` – Treffer- und Explosionseffekte: Partikel, Schnittbögen, Druckwellen, Bodenspuren, Trümmer
 - `src/upgrades.ts` – Upgrade-Katalog und Auswahl
-- `src/ui.ts` / `src/style.css` / `src/hud.css` – Bildschirme, HUD, Schadenszahlen
+- `src/ui.ts` / `src/style.css` / `src/hud.css` / `src/hudfx.css` – Bildschirme, HUD, Schadenszahlen
+- `src/markers.ts` / `src/cardfx.ts` – Wegweiser am Bildrand, räumliche Auswahlkarten
 - `src/icons.ts` – eingebettete Symbole (nur die benutzten)
 - `src/audio.ts` – Sound-Synthese
 

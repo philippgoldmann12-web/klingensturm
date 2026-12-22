@@ -27,6 +27,7 @@ import {
 import type { Enemy } from './enemies';
 import { ForgeState, modById, type ModId } from './forge';
 import { makeGlowTexture } from './textures';
+import { lightField } from './render/lightField';
 import type { SuperPoseKind } from './supers';
 import { WeaponTrail } from './trail';
 import { STARTER_WEAPONS, weaponById, type HeavyKind, type MeleeStyle, type ProjKind, type WeaponDef, type WeaponModel } from './weapons';
@@ -2517,6 +2518,7 @@ export class Player {
     const charging = this.swordCharging;
     const heavyActive = !!(this.atk && this.atk.heavy);
     this.swordGlow.visible = charging || heavyActive;
+    if (charging || heavyActive) lightField.point(this.pos.x, this.pos.y + 1.4, this.pos.z, def.color, 6 + this.swordCharge * 3, heavyActive ? 2.6 : this.swordCharge * 2.2);
     if (charging) {
       const pulse = 0.85 + Math.sin(t * 20) * 0.1;
       this.swordGlow.scale.setScalar((0.8 + this.swordCharge * 2.0) * pulse);

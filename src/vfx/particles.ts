@@ -1,11 +1,12 @@
 import * as THREE from 'three';
+import { heroPoint, sunDirection, sunTint } from '../render/shared';
 
 /**
  * Instanzierte Billboard-Partikel. Die Form wird im Shader erzeugt (weiches
- * Leuchten, langgezogene Funken, Rauch, Blitzstern, Ring, Splitter) – keine
+ * Leuchten, langgezogene Funken, Rauch, Blitzstern, Ring, Splitter, Feuer) – keine
  * Texturen, ein Draw Call pro Ebene.
  */
-export const PType = { glow: 0, spark: 1, smoke: 2, star: 3, ring: 4, shard: 5 } as const;
+export const PType = { glow: 0, spark: 1, smoke: 2, star: 3, ring: 4, shard: 5, fire: 6 } as const;
 
 export interface ParticleSpec {
   x: number;
@@ -44,12 +45,20 @@ varying vec2 vUv;
 varying vec4 vColor;
 varying float vType;
 varying float vSeed;
+varying vec2 vRot;
+uniform vec3 uSunDir;
+varying vec3 vSunV;
+uniform vec4 uHero;
+varying vec3 vRay;
+varying vec4 vHero;
 void main() {
   vec4 mv = modelViewMatrix * vec4(aPos, 1.0);
   vec2 corner = position.xy;
   float size = aData.x;
-  // Rauch/Staub ein Stück zur Kamera ziehen (gleiche Bildschirmgröße), damit er nicht hart im Boden abschneidet
-  if (aData.z > 1.5 && aData.z < 2.5) {
+  vRot = vec2(1.0, 0.0);
+  vSunV = mat3(viewMatrix) * uSunDir;
+  // Rauch/Feuer ein Stück zur Kamera ziehen (gleiche Bildschirmgröße), damit es nicht hart im Boden abschneidet
+  if ((aData.z > 1.5 && aData.z < 2.5) || aData.z > 5.5) {
     float k = 1.0 - min(size * 0.6 / max(0.001, -mv.z), 0.5);
     mv.xyz *= k;
     size *= k;
@@ -64,8 +73,12 @@ void main() {
   } else {
     float c = cos(aData.y);
     float s = sin(aData.y);
+    vRot = vec2(c, s);
     mv.xy += mat2(c, s, -s, c) * corner * size;
   }
+  vRay = mv.xyz;
+  // nur große Wolken und Lichter, Funken stören nicht
+  vHero = vec4((viewMatrix * vec4(uHero.xyz, 1.0)).xyz, uHero.w * smoothstep(0.3, 0.9, size));
   vUv = corner * 2.0;
   vColor = aColor;
   vType = aData.z;
@@ -79,6 +92,11 @@ varying vec2 vUv;
 varying vec4 vColor;
 varying float vType;
 varying float vSeed;
+varying vec2 vRot;
+varying vec3 vSunV;
+varying vec3 vRay;
+varying vec4 vHero;
+uniform vec3 uSunTint;
 
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float noise(vec2 p) {
@@ -86,6 +104,16 @@ float noise(vec2 p) {
   vec2 f = fract(p);
   f = f * f * (3.0 - 2.0 * f);
   return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+
+// Ballen von der Sonne beleuchten: gewölbte Oberfläche mit Beulen aus dem Rauschen
+vec3 puffLight(float n, float nx, float ny) {
+  vec2 p = mat2(vRot.x, vRot.y, -vRot.y, vRot.x) * vUv;
+  vec2 g = mat2(vRot.x, vRot.y, -vRot.y, vRot.x) * vec2(n - nx, n - ny);
+  vec3 nrm = normalize(vec3(p * 0.9 + g * 5.0, 0.75));
+  float l = dot(nrm, vSunV) * 0.5 + 0.5;
+  // unten im eigenen Schatten, zur Sonne hin warm
+  return mix(vec3(0.42, 0.46, 0.62), vec3(1.25) * mix(vec3(1.0), uSunTint, 0.6), smoothstep(0.12, 0.95, l));
 }
 
 void main() {
@@ -102,17 +130,48 @@ void main() {
   } else if (vType < 2.5) {
     float n = noise(vUv * 2.1 + vSeed) * 0.62 + noise(vUv * 4.7 - vSeed) * 0.38;
     a = smoothstep(1.0, 0.2, d + (n - 0.5) * 0.95) * smoothstep(1.0, 0.68, d);
-    col *= 0.75 + n * 0.5;
+    float nx = noise((vUv + vec2(0.14, 0.0)) * 2.1 + vSeed) * 0.62 + n * 0.38;
+    float ny = noise((vUv + vec2(0.0, 0.14)) * 2.1 + vSeed) * 0.62 + n * 0.38;
+    float glowing = smoothstep(1.0, 1.6, max(col.r, max(col.g, col.b)));
+    col *= (0.75 + n * 0.5) * mix(puffLight(n, nx, ny), vec3(1.0), glowing);
   } else if (vType < 3.5) {
     float cx = max(0.0, 1.0 - abs(vUv.x) * 11.0) * max(0.0, 1.0 - abs(vUv.y));
     float cy = max(0.0, 1.0 - abs(vUv.y) * 11.0) * max(0.0, 1.0 - abs(vUv.x));
     a = cx + cy + exp(-d * d * 16.0) * 1.3;
   } else if (vType < 4.5) {
     a = smoothstep(0.13, 0.0, abs(d - 0.84));
-  } else {
+  } else if (vType < 5.5) {
     a = smoothstep(1.0, 0.65, abs(vUv.x) * 1.9 + abs(vUv.y));
+  } else {
+    // Feuer: weißglühend, dann in der Farbe, dann Glut und Ruß – reißt mit dem Alter auf
+    float age = clamp(vType - 6.0, 0.0, 1.0);
+    vec2 q = vUv * 1.55 + vSeed;
+    q += (vec2(noise(q * 1.3 + 4.0), noise(q * 1.3 - 9.0)) - 0.5) * 0.9;
+    float n = noise(q + vec2(0.0, age * 1.4)) * 0.6 + noise(q * 2.7 - age * 1.2) * 0.4;
+    float nx = noise(q + vec2(0.18, age * 1.4)) * 0.6 + noise(q * 2.7 - age * 1.2) * 0.4;
+    float ny = noise(q + vec2(0.0, 0.18 + age * 1.4)) * 0.6 + noise(q * 2.7 - age * 1.2) * 0.4;
+    float body = 1.02 - d + (n - 0.5) * 1.15;
+    a = smoothstep(age * 0.75, age * 0.75 + 0.3, body) * smoothstep(1.0, 0.75, d);
+    float heat = body * 1.1 - age * 1.25 + 0.22;
+    vec3 soot = vec3(0.07, 0.06, 0.065) * puffLight(n, nx, ny);
+    // helle Farben (Eis, Licht) satter und schwächer, sonst wird alles weiß
+    vec3 hue = vColor.rgb / max(0.001, max(vColor.r, max(vColor.g, vColor.b)));
+    float lum = dot(hue, vec3(0.3, 0.6, 0.1));
+    hue = pow(hue, vec3(mix(1.0, 1.25, smoothstep(0.35, 0.7, lum))));
+    float gain = mix(1.1, 0.62, smoothstep(0.3, 0.8, lum));
+    // Zauberlicht verweht, nur echtes Feuer wird zu Ruß
+    a *= mix(1.0, smoothstep(-0.05, 0.4, heat), smoothstep(0.3, 0.6, lum));
+    vec3 c = mix(soot, hue * mix(vec3(0.62, 0.2, 0.16), vec3(0.6), smoothstep(0.3, 0.7, lum)), smoothstep(-0.12, 0.16, heat));
+    c = mix(c, hue * 1.9 * gain, smoothstep(0.12, 0.45, heat));
+    c = mix(c, mix(hue, vec3(1.0, 0.95, 0.85), 0.6) * 3.4 * gain, smoothstep(0.45, 0.95, heat));
+    col = c;
   }
   a = clamp(a, 0.0, 1.0) * vColor.a;
+  if (vHero.w > 0.0) {
+    // liegt der Bildpunkt vor dem Helden, scheint er durch – er bleibt in jedem Getümmel sichtbar
+    float off = length(cross(normalize(vRay), vHero.xyz));
+    a *= 1.0 - vHero.w * 0.72 * (1.0 - smoothstep(0.45, 1.35, off)) * step(length(vRay), length(vHero.xyz) + 1.2);
+  }
   if (a < 0.004) discard;
   gl_FragColor = vec4(col, a);
 }
@@ -156,6 +215,7 @@ export class ParticleLayer {
     const mesh = new THREE.Mesh(
       this.geo,
       new THREE.ShaderMaterial({
+        uniforms: { uSunDir: sunDirection, uSunTint: sunTint, uHero: heroPoint },
         vertexShader: vertex,
         fragmentShader: fragment,
         transparent: true,
@@ -245,8 +305,8 @@ export class ParticleLayer {
       const k = d[o + 6] / d[o + 7]; // 1 -> 0
       const age = 1 - k;
       const type = d[o + 16];
-      const size = d[o + 8] * (1 + (d[o + 9] - 1) * (type === PType.smoke || type === PType.ring ? 1 - k * k : age));
-      const fade = type === PType.smoke ? Math.min(1, age * 7) * k : Math.min(1, k * 2.2);
+      const size = d[o + 8] * (1 + (d[o + 9] - 1) * (type === PType.smoke || type === PType.ring || type === PType.fire ? 1 - k * k : age));
+      const fade = type === PType.smoke ? Math.min(1, age * 7) * k : type === PType.fire ? Math.min(1, k * 4) : Math.min(1, k * 2.2);
       pos[i * 3] = d[o];
       pos[i * 3 + 1] = d[o + 1];
       pos[i * 3 + 2] = d[o + 2];
@@ -259,7 +319,8 @@ export class ParticleLayer {
       col[i * 4 + 3] = d[o + 13] * fade;
       dat[i * 4] = size;
       dat[i * 4 + 1] = d[o + 18];
-      dat[i * 4 + 2] = type;
+      // Feuer kennt sein Alter: steckt in den Nachkommastellen
+      dat[i * 4 + 2] = type === PType.fire ? type + Math.min(0.999, age) : type;
       dat[i * 4 + 3] = d[o + 17];
       i++;
     }

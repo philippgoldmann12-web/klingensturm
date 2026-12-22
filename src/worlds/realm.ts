@@ -4,6 +4,7 @@ import type { Enemy } from '../enemies';
 import type { Game } from '../game';
 import type { TerrainField } from '../grass';
 import { clamp } from '../math';
+import type { Look } from '../render/look';
 import type { Landscape } from './kit';
 import type { RealmSound } from './sound';
 
@@ -15,6 +16,10 @@ export interface RealmHost {
 
 export interface RealmScene {
   field: TerrainField;
+  /** Lichtstimmung für die Bildkette */
+  look: Look;
+  /** Himmel, der sich in Metall und Eis spiegelt */
+  sky: THREE.Mesh;
   update(dt: number, focus: THREE.Vector3, camera: THREE.Vector3): void;
   /** Stellen, an denen nichts entstehen darf (Lava, Kristalle …) */
   blocked(x: number, z: number, r: number): boolean;

@@ -11,7 +11,7 @@ import { Discovery } from './discovery';
 import { Effects, type HitKind } from './effects';
 import { PlayerFooting } from './footing';
 import { EnemyManager, NEW_ENEMY_TABLE, pickEnemyType, type Enemy, type EnemyType, type SpawnOpts } from './enemies';
-import { ENEMY_INFO } from './enemyAI';
+import { ENEMY_INFO, warmupKin } from './enemyAI';
 import { IDLE_CONTROLS, Input, type Controls } from './input';
 import { type ModDef } from './forge';
 import { ForgeMelee } from './forgeMelee';
@@ -25,7 +25,11 @@ import { Harvest } from './harvest';
 import { getDifficulty, setDifficulty, type DifficultyId } from './difficulty';
 import { clamp, damp, pick } from './math';
 import { PickupManager } from './pickups';
-import { PostFX } from './postfx';
+import { markers } from './markers';
+import { PostFX, RENDER_PROFILES } from './postfx';
+import { lightField } from './render/lightField';
+import { AutoScale } from './render/autoScale';
+import { captureSky, heroPoint, recaptureSky, stepSky } from './render/shared';
 import { Player } from './player';
 import { ProjectileManager } from './projectiles';
 import { BASE_SENSITIVITY, SettingsScreen, type GameSettings, type QualityLevel } from './settings';
@@ -145,6 +149,8 @@ export class Game {
   cameraDist = 8.6;
   /** 0 = normale Kamera, 1 = Schulterblick beim Bogenspannen */
   aimBlend = 0;
+  private focusAmt = 1;
+  private autoScale = new AutoScale((s) => this.postfx.setScale(s));
   readonly aimDir = new THREE.Vector3(0, 0, -1);
   readonly aimPoint = new THREE.Vector3();
   private lookDir = new THREE.Vector3(0, 0, -1);
@@ -181,6 +187,7 @@ export class Game {
   private menuTime = 0;
   private warmup: THREE.Group | null = null;
   private warmupFrames = 0;
+  private prime: HTMLElement | null = null;
   private deadT = 0;
   private deathShown = false;
   private lastDieSound = 0;
@@ -204,6 +211,8 @@ export class Game {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.0;
+    // Fehlerprotokolle der Shader auslesen hält das Bild an – nur beim Entwickeln
+    this.renderer.debug.checkShaderErrors = import.meta.env.DEV;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     container.appendChild(this.renderer.domElement);
@@ -226,12 +235,21 @@ export class Game {
     this.warmup.add(twoSided);
     this.effects.onShockwave = (p, strength, size) => this.postfx.shockwave(p, strength, size);
     this.world = new World(this.scene, realm);
+    const ground = () => new THREE.Color((this.scene.fog as THREE.FogExp2).color).multiplyScalar(0.18);
+    captureSky(this.renderer, this.world.skyMesh, ground());
+    const day = this.world.day;
+    if (day) {
+      day.onSky = () => recaptureSky(ground());
+      day.onThunder = (delay, strength) => this.audio.skyThunder(delay, strength);
+      day.startMenu();
+    }
     this.footing = new PlayerFooting(this.scene);
     this.player = new Player(this.scene);
     this.enemies = new EnemyManager(this.scene, this.world);
     this.projectiles = new ProjectileManager(this.scene, makeGlowTexture());
     this.pickups = new PickupManager(this.scene);
     this.postfx = new PostFX(this.renderer, this.scene, this.camera);
+    this.postfx.look = this.world.look;
     this.supers = new SuperSystem(this.scene);
     const pellet = arsenalShot('pellet');
     pellet.frustumCulled = false;
@@ -242,7 +260,7 @@ export class Game {
     this.warmup.add(this.forgeMelee.warmupMesh());
     this.forgeRanged = new ForgeRanged(this.scene);
     this.bosses = new BossDirector(this);
-    this.warmup.add(this.bosses.warmup());
+    this.warmup.add(this.bosses.warmup(), warmupKin());
     this.cheats = new CheatConsole(this, {
       open: () => this.openConsole(),
       close: () => this.closeConsole(),
@@ -291,7 +309,7 @@ export class Game {
     this.hero = new HeroSystem(this);
     this.warmup.add(kitWarmup());
     this.hall = new HeroScreen(this, this.hero, () => this.closeHall());
-    this.hall.prewarm(this.renderer);
+    this.hall.prewarm(this.postfx);
 
     this.realm = new RealmRuntime(this, realm);
     this.warmup.add(this.realm.warmup());
@@ -301,6 +319,7 @@ export class Game {
     this.settings = new SettingsScreen({
       onChange: (s) => this.applySettings(s),
       onPreviewSfx: () => this.audio.previewSfx(),
+      onPreviewMusic: () => { this.audio.start(); this.audio.music?.accent(true); },
       onPreviewAmbience: () => this.audio.previewAmbience(),
       onClick: () => {
         this.audio.start();
@@ -370,6 +389,8 @@ export class Game {
     window.addEventListener('blur', () => {
       if (this.state === 'playing' && !this.input.locked) this.pause();
     });
+    window.addEventListener('pointerdown', () => this.audio.start(), { once: true });
+    window.addEventListener('keydown', () => this.audio.start(), { once: true });
     window.addEventListener('keydown', (e) => {
       // Cheat-Kombination wird gerade gegriffen oder Modifier gedrückt: nichts umschalten
       if (this.cheats.comboHeld() || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -526,23 +547,27 @@ export class Game {
   }
 
   private applySettings(s: GameSettings): void {
-    this.audio.setVolumes(s.masterVolume, s.sfxVolume, s.ambienceVolume, s.muted);
+    this.audio.setVolumes(s.masterVolume, s.sfxVolume, s.ambienceVolume, s.musicVolume, s.muted);
     this.camRig.strength = s.shake;
     this.ui.showDamageNumbers = s.damageNumbers;
     this.ui.setShowFps(s.showFps);
     this.applyQuality(s.quality);
+    if (this.autoScale.enabled !== s.autoScale) {
+      this.autoScale.enabled = s.autoScale;
+      this.autoScale.reset();
+    }
   }
 
   private applyQuality(q: QualityLevel): void {
     if (q === this.qualityApplied) return;
     this.qualityApplied = q;
-    const maxPr = q === 'high' ? 1.5 : q === 'medium' ? 1.15 : 0.85;
+    const maxPr = { ultra: 2, high: 1.5, medium: 1.15, low: 0.85 }[q];
     const shadows = q !== 'low';
-    const shadowSize = q === 'high' ? 2048 : q === 'medium' ? 1024 : 512;
-    const bloom = q !== 'low';
+    const shadowSize = { ultra: 4096, high: 2048, medium: 1024, low: 512 }[q];
 
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPr));
-    this.postfx.setBloom(bloom);
+    this.postfx.setProfile(RENDER_PROFILES[q]);
+    this.autoScale.reset();
 
     const shadowChanged = this.renderer.shadowMap.enabled !== shadows;
     this.renderer.shadowMap.enabled = shadows;
@@ -854,6 +879,7 @@ export class Game {
     this.aimBlend = 0;
     this.consolePrev = null;
 
+    this.world.day?.startMenu();
     this.player.resetForMenu(this.world.heightAt(0, 0));
     this.applyLoadout();
     this.cameraYaw = 0;
@@ -905,6 +931,7 @@ export class Game {
     this.spawnQueue = [];
     this.waveState = 'idle';
     this.wave = 1;
+    this.world.day?.setWave(1, 3);
     this.kills = 0;
     this.combo = 0;
     this.comboT = 0;
@@ -1321,13 +1348,15 @@ export class Game {
     this.ui.hideBoss();
     const found = this.harvest.spawnWave(n);
     this.discovery.onWaveStart(n);
+    const day = this.world.day;
+    day?.setWave(n, n === 1 ? 3 : 14);
 
     if (bossWave) {
       // Name und Auftritt übernimmt die Titelkarte beim Erscheinen
       this.bosses.plan(n, found);
     } else {
       this.audio.waveStart();
-      this.ui.announce(`Welle ${n}`, `${n === 1 ? 'Die Horde erwacht' : n % 5 === 4 ? 'Ein Boss naht …' : 'Sie kommen!'} · ${found}`);
+      this.ui.announce(`Welle ${n}`, `${n === 1 ? 'Die Horde erwacht' : n % 5 === 4 ? 'Ein Boss naht …' : (day?.name ?? 'Sie kommen!')} · ${found}`);
     }
   }
 
@@ -1888,9 +1917,21 @@ export class Game {
     let dt = (now - this.lastTime) / 1000;
     this.lastTime = now;
     if (!Number.isFinite(dt) || dt <= 0) dt = 0.016;
+    this.autoScale.frame(dt * 1000, this.live && document.visibilityState === 'visible');
     dt = Math.min(dt, 0.05);
     this.tick(dt);
   };
+
+  /** Tiefenschärfe: im Menü und hinter Auswahlkarten verschwimmt die Welt hinter dem Helden. */
+  private updateFocus(dt: number): void {
+    const menu = this.state === 'menu';
+    const cards = this.state === 'levelup' || this.state === 'weaponpick' || this.state === 'superpick' || this.state === 'relicpick';
+    const want = menu ? 1 : cards ? 0.9 : this.state === 'dead' ? Math.min(0.8, this.deadT * 0.5) : 0;
+    this.focusAmt = damp(this.focusAmt, want, menu ? 20 : 7, dt);
+    const p = this.player.pos;
+    const d = this.camera.position.distanceTo(this.tmpFwd.set(p.x, p.y + 1.1, p.z));
+    this.postfx.setFocus(d, menu ? 1.5 : 1.2, this.focusAmt < 0.02 ? 0 : this.focusAmt);
+  }
 
   /** Kampf läuft – auch während man nebenbei Erz schlägt oder einen Baum fällt */
   get live(): boolean {
@@ -1923,6 +1964,17 @@ export class Game {
   private tick(dt: number): void {
     this.elapsed += dt;
     this.frameHits = 0;
+    if (this.audio.music) {
+      let near = 0;
+      for (const e of this.enemies.list) {
+        if (!e.dead && !e.dormant && e.pos.distanceToSquared(this.player.pos) < 144 && ++near === 10) break;
+      }
+      const pressure = Math.min(.3, this.wave * .025) + near * .04 + Math.min(.2, this.combo * .012)
+        + Math.max(0, .45 - this.player.hp / this.player.stats.maxHp) * .55;
+      const scene = this.state === 'menu' || this.state === 'dead' ? this.state
+        : this.boss && !this.boss.dead ? 'boss' : this.waveState === 'intermission' ? 'rest' : 'fight';
+      this.audio.music.update(scene, Math.min(1, pressure), this.state !== 'playing' && this.state !== 'menu' && this.state !== 'dead');
+    }
     const running = this.state === 'playing' || this.state === 'dead';
     // Sammeln: die Horde schläft nicht, läuft aber langsamer (Erz halbes, Holz Viertel-Tempo)
     const digging = this.state === 'mining' && this.harvest.worldRuns;
@@ -1934,7 +1986,7 @@ export class Game {
     if (this.worldScreen.isOpen) {
       this.realm.frame(dt);
       this.worldScreen.update(dt);
-      this.worldScreen.render(this.renderer);
+      this.worldScreen.render(this.postfx);
       this.input.endFrame();
       return;
     }
@@ -1942,24 +1994,28 @@ export class Game {
     // Die Schmiede hat ihre eigene Werkstatt – die Arena ruht so lange
     if (this.smithy.isOpen) {
       this.smithy.update(dt);
-      this.smithy.render(this.renderer);
+      this.smithy.render(this.postfx);
       this.input.endFrame();
       return;
     }
     // ebenso die Reliktkammer der Chronik
     if (this.discovery.isOpen) {
       this.discovery.screen.update(dt);
-      this.discovery.screen.render(this.renderer);
+      this.discovery.screen.render(this.postfx);
       this.input.endFrame();
       return;
     }
     if (this.hall.isOpen) {
       this.hall.update(dt);
-      this.hall.render(this.renderer);
+      this.hall.render(this.postfx);
       this.input.endFrame();
       return;
     }
 
+    stepSky(this.renderer, this.world.skyMesh);
+    const hero = this.player.pos;
+    heroPoint.value.set(hero.x, hero.y + 1, hero.z, this.state === 'menu' || this.state === 'dead' ? 0 : 1);
+    lightField.begin();
     switch (this.state) {
       case 'menu': {
         this.menuTime += dt;
@@ -1973,10 +2029,16 @@ export class Game {
             this.effects.decals.add('scorch', 0, 0, 0.001, { color: 0x000000, life: 0.2 });
             // Lichtsäule (Portale, Welteffekte) ebenfalls vorab übersetzen
             this.effects.beam(under(0.5), 0x000000, 0.001, 0.01, 0.2);
+            this.prime = this.ui.prime();
           }
-          if (++this.warmupFrames > 3) {
+          this.warmupFrames++;
+          // erst mitten in der Bewegung, dann im Endzustand malen lassen
+          if (this.warmupFrames === 12) this.prime?.classList.add('still');
+          if (this.warmupFrames > 22) {
             this.scene.remove(this.warmup);
             this.warmup = null;
+            this.prime?.remove();
+            this.prime = null;
             this.dismissBoot();
           }
         }
@@ -2107,6 +2169,10 @@ export class Game {
     if (this.state === 'mining') this.harvest.update(dt);
     this.ui.updateFps(dt);
     this.touch.update();
+    markers.flush(this);
+    this.postfx.ground = this.player.pos.y;
+    this.updateFocus(dt);
+    this.audio.setRain(this.world.day?.rain ?? 0);
     this.postfx.render(dt, this.aimBlend, this.timeCtl.slowAmount, this.state === 'dead' ? 0 : this.player.hp / this.player.stats.maxHp);
     if (this.state === 'mining') this.harvest.render(this.renderer);
   }

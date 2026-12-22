@@ -158,55 +158,6 @@
   z-index: 22;
 }
 
-.lm-mark {
-  position: absolute;
-  transform: translate(-50%, -50%);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  color: var(--c);
-  filter: drop-shadow(0 2px 5px #000);
-}
-
-.lm-mark .gi {
-  width: 28px;
-  height: 28px;
-  padding: 4px;
-  border-radius: 7px;
-  background: rgba(10, 12, 22, 0.85);
-  border: 1.5px solid var(--c);
-  box-shadow: 0 0 12px color-mix(in srgb, var(--c) 45%, transparent);
-}
-
-.lm-mark span {
-  font: 700 11px var(--font-ui);
-  color: #fff;
-}
-
-.lm-mark i {
-  position: absolute;
-  left: 50%;
-  top: 14px;
-  width: 0;
-  height: 0;
-  display: none;
-}
-
-.lm-mark.edge i {
-  display: block;
-  transform: rotate(var(--a));
-}
-
-.lm-mark.edge i::before {
-  content: '';
-  position: absolute;
-  left: -7px;
-  top: -31px;
-  border: 7px solid transparent;
-  border-bottom: 10px solid var(--c);
-}
-
 .lm-prompt {
   position: absolute;
   left: 50%;
@@ -588,7 +539,7 @@
 }
 
 .chr-shade {
-  position: absolute;
+  position: fixed;
   inset: 0;
   z-index: -1;
   pointer-events: none;
@@ -744,11 +695,24 @@
   }
   .chr-body {
     grid-template-columns: 1fr;
-    grid-template-rows: auto 160px auto;
+    grid-template-rows: auto clamp(190px, 29vh, 280px) auto;
     overflow: visible;
+    flex: none;
+    height: auto;
   }
   .chr-left {
     max-height: 220px;
+  }
+  .chr-nav {
+    width: 100%;
+    margin: 0;
+  }
+  .chr-nav button {
+    flex: 1 1 auto;
+    justify-content: center;
+    padding: 9px 8px;
+    font-size: 12.5px;
+    white-space: nowrap;
   }
   .chr-detail {
     max-height: none;
@@ -1360,5 +1324,36 @@
 @media (max-width: 1180px) {
   .chr-blessings {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Handy: Taten und Orte einspaltig, nichts ragt seitlich heraus */
+@media (max-width: 760px) {
+  .chr-scrollpane {
+    flex: 1 1 100%;
+    width: 100%;
+    min-width: 0;
+    padding-right: 0;
+    overflow: visible;
+  }
+  .chr-ach-grid,
+  .chr-lm-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .chr-stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .chr-ach-bar {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 520px) {
+  .chr-blessings {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .clm-top {
+    flex-wrap: wrap;
+    gap: 0 8px;
   }
 }

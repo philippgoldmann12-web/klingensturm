@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { fbm } from './noise';
+import { reflective } from './render/shared';
+import { standsAbove } from './vfx/warn';
 
 /**
  * Modell-Baukasten für Figuren.
@@ -277,16 +279,38 @@ export function makeCharMaterial(rim: number, rimStrength = 0.55, side: THREE.Si
   // Aufhelllicht von der Kameraseite: die Sonne steht vor der Kamera, ohne
   // das wären Figuren nur dunkle Silhouetten
   const fillU = { value: fill };
-  mat.customProgramCacheKey = () => 'charmat-v2';
+  standsAbove(mat);
+  reflective(mat, 0.6);
+  mat.customProgramCacheKey = () => 'charmat-v3';
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uRim = rimU;
     sh.uniforms.uFill = fillU;
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec3 aSurf;\nvarying vec3 vSurf;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSurf = aSurf;');
+      .replace('#include <common>', '#include <common>\nattribute vec3 aSurf;\nvarying vec3 vSurf;\nvarying vec3 vRest;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSurf = aSurf;\nvRest = position;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vSurf;\nuniform vec3 uRim;\nuniform float uFill;')
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = vSurf.x;')
+      .replace('#include <common>', `#include <common>
+varying vec3 vSurf;
+varying vec3 vRest;
+uniform vec3 uRim;
+uniform float uFill;
+float cHash(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
+float cNoise(vec3 p) {
+  vec3 i = floor(p);
+  vec3 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(cHash(i), cHash(i + vec3(1, 0, 0)), f.x), mix(cHash(i + vec3(0, 1, 0)), cHash(i + vec3(1, 1, 0)), f.x), f.y),
+             mix(mix(cHash(i + vec3(0, 0, 1)), cHash(i + vec3(1, 0, 1)), f.x), mix(cHash(i + vec3(0, 1, 1)), cHash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+}`)
+      .replace(
+        '#include <roughnessmap_fragment>',
+        /* glsl */ `#include <roughnessmap_fragment>
+        // Gebrauchsspuren: Metall mit matten Schlieren, Stoff und Haut leicht fleckig
+        float cGrain = cNoise(vRest * 21.0) * 0.6 + cNoise(vRest * 57.0) * 0.4;
+        float cWear = cNoise(vRest * vec3(9.0, 4.0, 9.0) + 7.0);
+        roughnessFactor = clamp(vSurf.x + (cGrain - 0.5) * 0.22 + (cWear - 0.5) * 0.24 * vSurf.y, 0.08, 1.0);
+        diffuseColor.rgb *= 1.0 + (cGrain - 0.5) * mix(0.26, 0.12, vSurf.y) * (1.0 - min(vSurf.z, 1.0));`,
+      )
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = vSurf.y;')
       .replace(
         '#include <emissivemap_fragment>',

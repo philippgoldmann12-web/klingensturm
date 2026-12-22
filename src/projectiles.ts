@@ -4,6 +4,7 @@ import type { Enemy } from './enemies';
 import type { Player } from './player';
 import type { Game } from './game';
 import { clamp } from './math';
+import { lightField } from './render/lightField';
 import type { OnHit, ProjKind } from './weapons';
 
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
@@ -733,6 +734,7 @@ export class ProjectileManager {
   private emitTrail(dt: number, game: Game, s: Shot): void {
     const fx = game.effects;
     const len = s.prev.distanceTo(s.pos);
+    lightField.point(s.pos.x, s.pos.y, s.pos.z, s.color, s.charged ? 8 : 5, s.charged ? 2.4 : 1.1);
     if (len > 0.001) {
       const thin = s.kind === 'pellet' || s.kind === 'auger' || s.kind === 'arrow' || s.kind === 'bolt' || s.kind === 'crystal' || s.kind === 'axe' || s.kind === 'chakram';
       const size = (thin ? 0.17 : 0.34) * (s.charged ? 1.8 : 1) * (s.kind === 'crystal' ? 0.7 : 1);
@@ -899,6 +901,7 @@ export class ProjectileManager {
       }
       s.mesh.position.copy(s.pos);
       s.glow.scale.setScalar(s.radius * 4.2 * (1 + Math.sin(s.life * 22) * 0.12));
+      lightField.point(s.pos.x, s.pos.y, s.pos.z, s.color, 5, 1.3);
       // Schweif, damit man die Flugbahn lesen kann
       game.effects.glow(s.pos.x, s.pos.y, s.pos.z, s.color, s.radius * 2.2, 0.16, 1.6, 0.3, 0.7);
     }

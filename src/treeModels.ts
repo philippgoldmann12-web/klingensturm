@@ -109,10 +109,53 @@ function seeded(seed: number): () => number {
 
 const gem = (r: number, sx = 1, sy = 1.6, sz = 1) => new THREE.OctahedronGeometry(r).scale(sx, sy, sz);
 
+/** Laubwolke: dunkler Kern, darauf ein Pelz aus gefalteten Blättern. */
 function blob(k: Kit, p: V3, r: number, flat: number, seed: number, color: number, e = 0.04): void {
-  const g = rock(r, seed, 0.34);
+  const g = rock(r * 0.8, seed, 0.3);
   g.scale(1, flat, 1);
-  k.add(g, { c: color, r: 0.85, e, v: 0.2 }, { p, r: [0, seed * 1.7, 0] });
+  const dim = new THREE.Color(color).multiplyScalar(0.42).getHex();
+  k.add(g, { c: dim, r: 0.95, e: e * 0.4, v: 0.2 }, { p, r: [0, seed * 1.7, 0] });
+  const rnd = seeded(seed * 977 + 13);
+  const n = Math.round(46 + r * 120);
+  const tones = [0.72, 1, 1.32];
+  const verts: number[][] = [[], [], []];
+  const dir = new THREE.Vector3();
+  const tip = new THREE.Vector3();
+  const side = new THREE.Vector3();
+  const at = new THREE.Vector3();
+  const up = new THREE.Vector3();
+  for (let i = 0; i < n; i++) {
+    const y = 1 - ((i + 0.5) / n) * 1.72;
+    const a = i * 2.399963 + rnd() * 0.5;
+    const q = Math.sqrt(Math.max(0, 1 - y * y));
+    dir.set(Math.cos(a) * q, y, Math.sin(a) * q);
+    const len = (0.17 + rnd() * 0.12) * (0.75 + r * 0.45);
+    at.copy(dir).multiplyScalar(r * (0.8 + rnd() * 0.18));
+    at.y *= flat;
+    // Blätter fallen nach außen und unten
+    tip.copy(dir).addScaledVector(up.set(rnd() - 0.5, -0.55 + rnd() * 0.5, rnd() - 0.5), 0.9).normalize();
+    side.crossVectors(tip, dir).normalize();
+    if (!(side.lengthSq() > 0.5)) side.set(1, 0, 0);
+    const w = len * (0.3 + rnd() * 0.08);
+    const lift = up.copy(dir).multiplyScalar(len * 0.12);
+    const A = [at.x, at.y, at.z];
+    const B = [at.x + tip.x * len, at.y + tip.y * len, at.z + tip.z * len];
+    const mx = at.x + tip.x * len * 0.45;
+    const my = at.y + tip.y * len * 0.45;
+    const mz = at.z + tip.z * len * 0.45;
+    const L = [mx + side.x * w + lift.x, my + side.y * w + lift.y, mz + side.z * w + lift.z];
+    const R = [mx - side.x * w + lift.x, my - side.y * w + lift.y, mz - side.z * w + lift.z];
+    // oben heller als unten
+    const out = verts[Math.min(2, Math.max(0, Math.floor((dir.y * 0.5 + 0.5) * 2.2 + rnd() * 0.9)))];
+    out.push(...A, ...B, ...L, ...A, ...R, ...B);
+  }
+  verts.forEach((list, i) => {
+    if (!list.length) return;
+    const leaf = new THREE.BufferGeometry();
+    leaf.setAttribute('position', new THREE.Float32BufferAttribute(list, 3));
+    leaf.computeVertexNormals();
+    k.add(leaf, { c: new THREE.Color(color).multiplyScalar(tones[i]).getHex(), r: 0.72, e: e * (0.6 + i * 0.6), v: 0.16 }, { p });
+  });
 }
 
 /** Stammachse: Versatz bei y = 0 und y = h ist null, dazwischen geschwungen */
@@ -467,6 +510,7 @@ export function buildWorldTree(type: WoodId): { group: THREE.Group; canopy: THRE
   const trunk = makeTreeMaterial(type);
   trunk.transparent = true;
   const canopy = makeTreeMaterial(type, { sway: 0.05 });
+  canopy.side = THREE.DoubleSide;
   canopy.transparent = true;
   canopy.opacity = 1;
 

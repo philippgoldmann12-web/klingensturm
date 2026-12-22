@@ -1,12 +1,16 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Game } from '../game';
-import { installAtmosphericFog } from '../fog';
+import { boulderGeometry } from '../flora';
+import { setFog } from '../fog';
 import { Grass } from '../grass';
 import { clamp, smoothstep, TAU } from '../math';
 import { fbm, mulberry32 } from '../noise';
+import { lightField } from '../render/lightField';
+import { makeLook, type Look } from '../render/look';
+import { buildRidge } from '../render/ridge';
 import { makeGlowTexture, makeSoftDotTexture, makeTerrainDetail } from '../textures';
-import { addWorldDetail, jitterGeometry, PLAY_RADIUS } from '../world';
+import { addWorldDetail, jitterGeometry, PLAY_RADIUS, TERRAIN_SIZE } from '../world';
 import {
   arenaFloor,
   buildTerrain,
@@ -16,13 +20,14 @@ import {
   LiquidField,
   liquidGeometry,
   liquidMaterial,
+  liquidTexture,
   makeField,
   makeLights,
-  makeRidge,
   makeWorldSky,
   paint,
   pillarRing,
   scatter,
+  SHADER_NOISE,
   Weather,
   type Inst,
   type Spot,
@@ -34,6 +39,43 @@ import type { RealmSound } from './sound';
 
 const SUN = new THREE.Vector3(0.62, 0.44, -0.65).normalize();
 const FOG = new THREE.Color(0x12343e);
+const LOOK: Look = makeLook({
+  sunDir: SUN,
+  exposure: 1.03,
+  shaft: new THREE.Color(0x58e0b4),
+  shaftPower: 0.42,
+  shaftFall: 0.12,
+  rays: new THREE.Color(0x8cffd0),
+  raysPower: 0.32,
+  aoTint: new THREE.Color(0x04121c),
+  bloom: 1.15,
+  lift: new THREE.Vector3(-0.002, 0.004, 0.01),
+  wetBase: 0.14,
+});
+
+/** Schwarzes Wasser mit kleinen Wellen, dazu feuchte Stellen im Steinkreis */
+const WATER_WET = /* glsl */ `
+  uniform sampler2D tLiquid;
+  ${SHADER_NOISE}
+  float wv(vec2 q) { return wNoise(q * 0.9 + vec2(uTime * 0.25, uTime * 0.17)) * 0.6 + wNoise(q * 2.1 - vec2(uTime * 0.3, uTime * 0.11)) * 0.3; }
+  float wetMask(vec3 p, out vec3 n) {
+    n = vec3(0.0, 1.0, 0.0);
+    float wet = 0.0;
+    float r = length(p.xz);
+    if (r < 17.4 && abs(p.y - 0.03) < 0.045) {
+      float moss = smoothstep(0.52, 0.76, wFbm(p.xz * 0.27 + 8.0) + smoothstep(7.0, 16.0, r) * 0.16);
+      wet = 0.55 * (1.0 - moss) * (1.0 - smoothstep(14.0, 17.0, r));
+    } else {
+      vec2 s = texture(tLiquid, p.xz / ${TERRAIN_SIZE.toFixed(1)} + 0.5).rg;
+      if (s.x < 0.05 && abs(p.y - s.y) < 0.09) {
+        float h0 = wv(p.xz);
+        n = normalize(vec3((h0 - wv(p.xz + vec2(0.12, 0.0))) * 0.5, 1.0, (h0 - wv(p.xz + vec2(0.0, 0.12))) * 0.5));
+        wet = smoothstep(0.05, -0.4, s.x);
+      }
+    }
+    return wet;
+  }`;
+
 export const CAP_COLORS = [0x22c8a4, 0x7a4cf0, 0xe04a9a, 0x2c86e8, 0x18b0c8];
 const MOTHER_A = 0.17;
 const MOTHER_R = 62;
@@ -94,20 +136,65 @@ export function capGeometry(): THREE.BufferGeometry {
     [0.52, 0.52],
     [0.25, 0.6],
     [0.001, 0.62],
-  ].map(([r, y]) => new THREE.Vector2(r, y));
-  const geo = new THREE.LatheGeometry(profile, 40).toNonIndexed();
-  geo.computeVertexNormals();
-  return paint(geo, (c, x, y, z) => {
-    const r = Math.hypot(x, z);
-    if (y < 0.05 && r < 0.99) {
-      // Lamellen
-      const stripe = Math.sin(Math.atan2(z, x) * 40) > 0.2 ? 1.5 : 0.5;
-      c.setScalar(stripe);
-      return;
-    }
-    const spot = fbm(x * 5.5 + 11, z * 5.5 - 4, 2, 44);
-    c.setScalar(spot > 0.62 ? 2.3 : 0.34 + y * 0.35 + (r > 0.9 ? 0.55 : 0));
-  });
+  ].map(([r, y]) => new THREE.Vector3(r, y, 0));
+  // runde Kontur; Tupfen und Lamellen malt das Material
+  const line = new THREE.CatmullRomCurve3(profile, false, 'centripetal').getPoints(26).map((p) => new THREE.Vector2(Math.max(0.001, p.x), p.y));
+  return paint(new THREE.LatheGeometry(line, 40), (c) => c.setScalar(1));
+}
+
+/** Pilzhaut: verstreute Tupfen, feine Streifen und ein leuchtender Saum, darunter Lamellen. */
+function capSkin(mat: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
+  const base = mat.onBeforeCompile.bind(mat);
+  mat.onBeforeCompile = (sh, renderer) => {
+    base(sh, renderer);
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vCapP;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCapP = position;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace(
+        '#include <common>',
+        /* glsl */ `#include <common>
+        varying vec3 vCapP;
+        vec2 capH(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(vec2(p.x * p.y, p.x * 7.3 + p.y)); }`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        /* glsl */ `#include <color_fragment>
+        {
+          float cr = length(vCapP.xz);
+          float ca = atan(vCapP.z, vCapP.x);
+          float px = max(fwidth(cr), 0.002);
+          float under = 1.0 - smoothstep(0.0, 0.03, vCapP.y - 0.03 - smoothstep(0.93, 1.0, cr) * 0.1);
+          under *= step(cr, 0.985);
+          // Tupfen: Zellen mit zufälliger Größe
+          vec2 q = vCapP.xz * 3.6;
+          vec2 id = floor(q);
+          float spot = 0.0;
+          for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+            vec2 o = vec2(float(x), float(y));
+            vec2 h = capH(id + o + 3.0);
+            float rad = (0.12 + h.y * 0.3) * step(0.24, h.x);
+            float d = length(fract(q) - o - 0.2 - h * 0.6);
+            spot = max(spot, 1.0 - smoothstep(rad - 0.05 - px * 3.0, rad + px * 3.0, d));
+          }
+          spot *= 1.0 - smoothstep(0.86, 0.95, cr);
+          float streak = 0.88 + 0.12 * sin(ca * 34.0 + sin(cr * 9.0) * 1.5) * smoothstep(0.2, 0.8, cr);
+          float top = (0.3 + vCapP.y * 0.5) * streak + smoothstep(0.84, 0.99, cr) * 0.75;
+          top = mix(top, 2.3, spot);
+          float gill = pow(abs(sin(ca * 34.0)), 0.6);
+          float low = mix(0.35, 1.7, gill) * mix(0.55, 1.15, smoothstep(0.2, 0.95, cr));
+          diffuseColor.rgb = diffuseColor.rgb * mix(top, low, under);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.4))), spot * 0.4 * (1.0 - under));
+        }`,
+      );
+  };
+  mat.customProgramCacheKey = () => 'wcapskin';
+  return mat;
+}
+
+/** Leuchtende Pilzkappe */
+export function capMaterial(params: THREE.MeshStandardMaterialParameters, glow: number, pulse?: { value: number }): THREE.MeshStandardMaterial {
+  return capSkin(glowing({ vertexColors: true, ...params }, glow, pulse));
 }
 
 export function stemGeometry(): THREE.BufferGeometry {
@@ -147,8 +234,8 @@ export class MoorRealm implements Realm {
     const rng = mulberry32(1717);
     const detail = makeTerrainDetail();
 
-    installAtmosphericFog(SUN, new THREE.Color(0x4ac8a0));
-    const fog = new THREE.FogExp2(FOG.getHex(), 0.006);
+    setFog(SUN, new THREE.Color(0x4ac8a0), 0.014, 0.12, 0.35);
+    const fog = new THREE.FogExp2(FOG.getHex(), 0.0046);
     scene.fog = fog;
     scene.background = FOG.clone();
 
@@ -213,6 +300,8 @@ export class MoorRealm implements Realm {
 
     const water = new THREE.Mesh(liquidGeometry(land, 1), liquidMaterial(time, WATER_GLSL, { transparent: true }));
     water.renderOrder = 1;
+    // schreibt Tiefe, damit Spiegelung und Licht die Wasseroberfläche kennen
+    water.material.depthWrite = true;
     scene.add(water);
 
     this.buildArena(host, detail.detail);
@@ -231,20 +320,24 @@ export class MoorRealm implements Realm {
     for (const s of scatter(rng, 27, 32, 125, placed, 2.6, dry(2))) this.jumps.push({ x: s.x, z: s.z, y: land.walk(s.x, s.z) });
     for (const s of scatter(rng, 36, 23, 120, placed, 1.8, dry(1))) this.puffs.push({ x: s.x, z: s.z, y: land.walk(s.x, s.z) });
     this.buildProps(host, rng, detail.detail, placed);
-    makeRidge(scene, land, { peak: 90, lift: 16, rock: 0x08121e, lit: 0x123238, cap: 0x1e5a50, capFrom: 60, capTo: 110, seed: 3300, sharp: 1.3 });
+    buildRidge(scene, { base: (x, z) => land.bed(x, z), peak: 85, lift: 10, rock: 0x0a1420, lit: 0x1e4248, cap: 0x225e50, capFrom: 20, capTo: 60, seed: 3300, sharp: 1.35, foot: 0x0f3a30, footTo: 60 });
 
     const field = makeField(land, (x, z, _h, slope, sdf) => {
       const patch = smoothstep(0.34, 0.6, fbm(x * 0.04 + 1, z * 0.04 + 2, 3, 606));
       return patch * smoothstep(-0.4, 0.8, sdf) * (1 - smoothstep(0.4, 0.75, slope));
     });
-    const grass = new Grass(scene, field, SUN, { baseA: 0x041412, baseB: 0x0c2a24, tipA: 0x1a7a64, tipB: 0x3ab080, dry: 0x8a5ad0, height: 0.95 });
+    const grass = new Grass(scene, field, { baseA: 0x041412, baseB: 0x0c2a24, tipA: 0x1a7a64, tipB: 0x3ab080, dry: 0x8a5ad0, height: 0.95 });
     const spores = new Weather(scene, field, { count: 700, box: 48, height: 9, rise: 0.32, windX: 0.35, windZ: 0.15, size: [0.035, 0.11], colorA: 0x40ffc0, colorB: 0xc070ff, boost: 1.5, alpha: 0.75, additive: true, swirl: 1.6, twinkle: 0.5 });
     const flies = new Weather(scene, field, { count: 150, box: 44, height: 3, rise: 0.12, windX: 0, windZ: 0, size: [0.07, 0.13], colorA: 0xd8ff60, colorB: 0x80ffb0, boost: 2.2, alpha: 0.95, additive: true, swirl: 2.4, twinkle: 1 });
 
     let t = 0;
     const liquid = land.liquid;
+    LOOK.wet = WATER_WET;
+    LOOK.wetUniforms = { tLiquid: { value: liquidTexture(land) } };
     return {
       field,
+      look: LOOK,
+      sky,
       blocked: (x, z, r) =>
         (r > 1.5 && liquid.sdf(x, z) < 0.3) || this.jumps.some((j) => (j.x - x) ** 2 + (j.z - z) ** 2 < (r + 1.4) ** 2) || this.puffs.some((j) => (j.x - x) ** 2 + (j.z - z) ** 2 < (r + 0.6) ** 2),
       update: (dt, focus, camera) => {
@@ -254,7 +347,7 @@ export class MoorRealm implements Realm {
         sky.position.copy(camera);
         const p = this.pulse.value;
         (sky.material as THREE.ShaderMaterial).uniforms.pulse.value = p * 0.35;
-        fog.density = 0.006 - p * 0.0012;
+        fog.density = 0.0046 - p * 0.001;
         grass.update(dt, focus, focus);
         spores.rise = 0.32 + p * 0.9;
         spores.alpha = 0.75 + p * 0.25;
@@ -296,7 +389,7 @@ export class MoorRealm implements Realm {
       host.addCollider(p.x, p.z, 0.85, y - 0.5, y + h + 0.8);
     });
     instanced(scene, stump, wood, shafts);
-    instanced(scene, capGeometry(), glowing({ vertexColors: true, roughness: 0.6 }, 0.75, this.pulse), caps);
+    instanced(scene, capGeometry(), capMaterial({ roughness: 0.5 }, 0.75, this.pulse), caps);
 
     // vier Pilzlaternen statt Feuerschalen
     const tex = makeGlowTexture();
@@ -312,10 +405,11 @@ export class MoorRealm implements Realm {
       halo.position.set(x, 1.7, z);
       halo.scale.setScalar(4.2);
       scene.add(halo);
+      lightField.add(x, 1.9, z, i % 2 ? 0x8a50ff : 0x28ffb4, 10, 2.2, 0.15);
       host.addCollider(x, z, 0.45, -0.4, 2);
     }
     instanced(scene, stemGeometry(), new THREE.MeshStandardMaterial({ color: 0x9ab8b0, roughness: 0.7, emissive: 0x0c241e }), stems);
-    instanced(scene, capGeometry(), glowing({ vertexColors: true, roughness: 0.55 }, 1, this.pulse), lamps);
+    instanced(scene, capGeometry(), capMaterial({ roughness: 0.5 }, 1, this.pulse), lamps);
   }
 
   private buildMother(host: RealmHost, placed: Spot[]): void {
@@ -326,7 +420,7 @@ export class MoorRealm implements Realm {
     const stem = new THREE.Mesh(stemGeometry(), new THREE.MeshStandardMaterial({ color: 0x8fb4ac, roughness: 0.75, emissive: 0x0c2a26, side: THREE.DoubleSide }));
     stem.scale.set(9, 24, 9);
     stem.position.set(x, y, z);
-    const cap = new THREE.Mesh(capGeometry(), glowing({ vertexColors: true, roughness: 0.55, color: 0x2ab8a8, side: THREE.DoubleSide }, 0.62, this.pulse));
+    const cap = new THREE.Mesh(capGeometry(), capMaterial({ roughness: 0.5, color: 0x2ab8a8, side: THREE.DoubleSide }, 0.62, this.pulse));
     cap.scale.set(19, 15, 19);
     cap.position.set(x, y + 23.5, z);
     cap.rotation.z = 0.06;
@@ -353,6 +447,7 @@ export class MoorRealm implements Realm {
     halo.position.set(x, y + 22, z);
     halo.scale.setScalar(62);
     scene.add(halo);
+    lightField.add(x, y + 15, z, 0x30e0b0, 30, 5, 0);
     host.addCollider(x, z, 3.6, y - 1, y + 20);
     placed.push({ x, z, r: 14 });
   }
@@ -382,7 +477,7 @@ export class MoorRealm implements Realm {
       host.addCollider(s.x, s.z, r * 0.8, y + h - 0.2, y + h + r * 0.6, true);
     }
     instanced(scene, stemGeometry(), stemMat, stems);
-    const capMat = glowing({ vertexColors: true, roughness: 0.6, side: THREE.DoubleSide }, 0.45, this.pulse);
+    const capMat = capMaterial({ roughness: 0.5, side: THREE.DoubleSide }, 0.45, this.pulse);
     addFade(capMat, detail);
     instanced(scene, capGeometry(), capMat, caps);
 
@@ -472,8 +567,8 @@ export class MoorRealm implements Realm {
     instanced(scene, new THREE.ConeGeometry(0.22, 0.22, 7, 1, true).rotateX(Math.PI), glowing({ roughness: 0.5, side: THREE.DoubleSide }, 1.6, this.pulse), blooms, false);
 
     // ---- Moosfelsen
-    const rockMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92, flatShading: true });
-    addWorldDetail(rockMat, detail, { scale: 0.45, strength: 0.7, moss: 1, mossColor: 0x1d6a48, camFade: 2.2 });
+    const rockMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 });
+    addWorldDetail(rockMat, detail, { scale: 0.4, strength: 0.75, moss: 1, mossColor: 0x1d6a48, camFade: 2.2, bump: 1 });
     const rocks: Inst[] = [];
     for (const s of scatter(rng, 90, 21, PLAY_RADIUS + 4, placed, 1.8, dry(0.5))) {
       const k = rng() < 0.12 ? 2.1 : 1;
@@ -484,7 +579,7 @@ export class MoorRealm implements Realm {
       rocks.push({ x: s.x, y, z: s.z, sx, sy, sz, ry: rng() * TAU, rx: rng() * 0.3, color: 0x39445c, k: 0.8 + rng() * 0.4 });
       host.addCollider(s.x, s.z, Math.max(sx, sz) * 0.76, y - sy * 1.4, y + sy * 1.2);
     }
-    instanced(scene, jitterGeometry(new THREE.IcosahedronGeometry(1, 2), 0.36, 49, 1.1), rockMat, rocks);
+    for (let v = 0; v < 3; v++) instanced(scene, boulderGeometry(49 + v * 5), rockMat, rocks.filter((_, i) => i % 3 === v));
   }
 
   rules(game: Game, sound: RealmSound): Rules {
@@ -577,7 +672,7 @@ class MoorRules extends Rules {
     const tex = makeGlowTexture();
     // Sprungpilze
     const stemMat = new THREE.MeshStandardMaterial({ color: 0xd8c0d0, roughness: 0.6, emissive: 0x2a1020 });
-    const capMat = glowing({ vertexColors: true, roughness: 0.45, color: 0xff48a8 }, 1.15);
+    const capMat = capMaterial({ roughness: 0.4, color: 0xff48a8 }, 1.15);
     const haloMat = new THREE.SpriteMaterial({ map: tex, color: 0xff50b0, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.3 });
     const stemGeo = stemGeometry();
     const capGeo = capGeometry();
@@ -595,6 +690,7 @@ class MoorRules extends Rules {
       group.add(stem, cap, halo);
       group.position.set(p.x, p.y - 0.05, p.z);
       game.scene.add(group);
+      lightField.add(p.x, p.y + 1.3, p.z, 0xff3c9c, 6, 1.2, 0);
       this.jumps.push({ ...p, group, squash: 0, armed: true });
     }
     // Sporenblasen
@@ -620,6 +716,7 @@ class MoorRules extends Rules {
       group.add(halo);
       group.position.set(p.x, p.y, p.z);
       game.scene.add(group);
+      lightField.add(p.x, p.y + 0.8, p.z, 0xa040ff, 4.5, 0.9, 0);
       this.puffs.push({ ...p, group, cool: 0 });
     }
     // Giftwolken

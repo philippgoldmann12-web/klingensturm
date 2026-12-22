@@ -5,6 +5,7 @@ import { Debris } from './vfx/debris';
 import { Decals } from './vfx/decals';
 import { ParticleLayer, PType, type ParticleSpec } from './vfx/particles';
 import { Shapes } from './vfx/shapes';
+import { lightField } from './render/lightField';
 import { heightAt } from './world';
 
 export interface BurstOptions {
@@ -28,13 +29,6 @@ interface BeamFx {
   dur: number;
   radius: number;
   height: number;
-}
-
-interface LightFx {
-  light: THREE.PointLight;
-  t: number;
-  dur: number;
-  peak: number;
 }
 
 interface GhostSlot {
@@ -91,7 +85,6 @@ export class Effects {
   readonly debris: Debris;
 
   private beams: BeamFx[] = [];
-  private lights: LightFx[] = [];
   private ghosts: GhostSlot[] = [];
   private boltMesh: THREE.InstancedMesh;
   private boltSegs: BoltSeg[] = [];
@@ -140,14 +133,6 @@ export class Effects {
       mesh.renderOrder = 4;
       scene.add(mesh);
       this.beams.push({ mesh, mat, active: false, t: 0, dur: 0.6, radius: 0.8, height: 5 });
-    }
-
-    // Lichtblitze: feste Anzahl, damit die Shader nie neu übersetzt werden
-    for (let i = 0; i < 3; i++) {
-      const light = new THREE.PointLight(0xffffff, 0, 14, 1.6);
-      light.position.set(0, -50, 0);
-      scene.add(light);
-      this.lights.push({ light, t: 1, dur: 1, peak: 0 });
     }
 
     // Nachbilder (Ausweichen)
@@ -420,22 +405,43 @@ export class Effects {
     }
   }
 
+  private booms = Array.from({ length: 10 }, () => ({ x: 0, z: 0, t: -9 }));
+  private boomAt = 0;
+
+  /** 1 = freier Fleck, kleiner = hier hat es gerade schon gekracht */
+  private crowd(x: number, z: number, radius: number): number {
+    let n = 0;
+    for (const b of this.booms) {
+      const near = 1 - Math.hypot(b.x - x, b.z - z) / (radius * 1.6);
+      const fresh = 1 - (this.time - b.t) / 0.7;
+      if (near > 0 && fresh > 0) n += Math.min(1, near * 1.6) * fresh;
+    }
+    const b = this.booms[this.boomAt];
+    this.boomAt = (this.boomAt + 1) % this.booms.length;
+    b.x = x;
+    b.z = z;
+    b.t = this.time;
+    return 1 / (1 + n * 0.9);
+  }
+
   /** Explosion / Druckwelle mit allem Drum und Dran. */
   explosion(p: THREE.Vector3, radius: number, color: number, kind: 'fire' | 'light' | 'frost' | 'shock' | 'earth'): void {
     const gy = heightAt(p.x, p.z);
     const ground = this.tmpA.set(p.x, gy + 0.12, p.z).clone();
     const mid = new THREE.Vector3(p.x, Math.max(p.y, gy + 0.6), p.z);
     const core = kind === 'fire' ? 0xffc070 : 0xffffff;
-    this.glow(mid.x, mid.y, mid.z, core, Math.min(radius * 0.4, 1.5), 0.08, 1.35, 1.3);
-    this.glow(mid.x, mid.y, mid.z, color, Math.min(radius * 0.85, 3.4), 0.2, 0.9, 1.4, 0.34);
-    this.add.emit({ x: mid.x, y: mid.y, z: mid.z, life: 0.11, size: Math.min(radius, 3.4), grow: 1.2, color: 0xfff0d8, boost: 1.05, type: PType.star, rot: Math.random() });
-    this.shapes.shock(ground, 0.3, radius * 1.15, { color, dur: 0.45, boost: 1.6, width: 0.5 });
-    this.shapes.shock(ground, 0.2, radius * 0.75, { color: 0xffffff, dur: 0.26, boost: 0.9, alpha: 0.7, width: 0.2 });
+    // mehrere Einschläge auf demselben Fleck: die Blitze dürfen sich nicht zu Weiß addieren
+    const k = this.crowd(p.x, p.z, radius);
+    this.glow(mid.x, mid.y, mid.z, core, Math.min(radius * 0.4, 1.5), 0.08, 1.35 * k, 1.3);
+    this.glow(mid.x, mid.y, mid.z, color, Math.min(radius * 0.85, 3.4), 0.2, 0.9 * k, 1.4, 0.34);
+    this.add.emit({ x: mid.x, y: mid.y, z: mid.z, life: 0.11, size: Math.min(radius, 3.4), grow: 1.2, color: 0xfff0d8, boost: 1.05 * k, type: PType.star, rot: Math.random() });
+    this.shapes.shock(ground, 0.3, radius * 1.15, { color, dur: 0.45, boost: 1.6 * k, width: 0.5 });
+    if (k > 0.6) this.shapes.shock(ground, 0.2, radius * 0.75, { color: 0xffffff, dur: 0.26, boost: 0.9, alpha: 0.7, width: 0.2 });
     this.sparks(mid, 0, 0.5, 0, color, Math.round(14 + radius * 5), 7 + radius * 2.4, 1.1);
-    this.flashLight(mid, color, 8 + radius * 3.2, 5 + radius * 2, 0.3);
+    this.flashLight(mid, color, (8 + radius * 3.2) * k, 5 + radius * 2, 0.3);
     this.onShockwave?.(mid, clamp(radius / 5, 0.25, 1.3), radius);
     if (kind === 'fire') {
-      this.fireball(mid, radius);
+      this.fireball(mid, radius, undefined, 0.45 + k * 0.55);
       this.embers(ground, color, Math.round(radius * 7), radius * 0.7, 3.2);
       this.smoke(ground, Math.round(4 + radius), radius * 0.6);
       this.decals.add('scorch', p.x, p.z, radius * 1.9, { color: 0x0a0604, opacity: 0.75, life: 11 });
@@ -443,7 +449,7 @@ export class Effects {
     } else if (kind === 'frost') {
       this.decals.add('frost', p.x, p.z, radius * 2.1, { color: 0xbfefff, opacity: 0.7, life: 8, fadeIn: 0.18, grow: true });
       this.shards(ground, 0xc8f4ff, Math.round(radius * 5), radius);
-      this.dust(ground, Math.round(radius * 3), radius * 0.6, 0xbfe8ff, 1.3, 0.35);
+      this.dust(ground, Math.round(radius * 4), radius * 0.6, 0xbfe8ff, 1.5, 0.42);
     } else if (kind === 'earth') {
       this.decals.add('crack', p.x, p.z, radius * 1.7, { color: 0x0c0806, opacity: 0.9, life: 12 });
       this.decals.add('crack', p.x, p.z, radius * 1.25, { color, glow: true, boost: 2.4, opacity: 0.9, life: 1.4 });
@@ -451,35 +457,47 @@ export class Effects {
       this.dust(ground, Math.round(radius * 6), radius * 0.8, 0xa08a70, 1.5, 0.55);
     } else if (kind === 'shock') {
       this.decals.add('scorch', p.x, p.z, radius * 1.3, { color: 0x05060c, opacity: 0.65, life: 6 });
-      this.dust(ground, 4, radius * 0.4, 0x8090a8);
+      this.fireball(mid, radius * 0.62, color, 0.6);
+      this.dust(ground, 5, radius * 0.5, 0x8090a8);
     } else {
+      this.fireball(mid, radius * 0.7, color, 0.7 * k);
       this.embers(ground, color, Math.round(radius * 4), radius * 0.8, 2.4);
       this.decals.add('scorch', p.x, p.z, radius * 1.4, { color: 0x120c04, opacity: 0.55, life: 7 });
     }
   }
 
-  /** Deckende Flammenballen (nicht additiv), damit Feuer orange bleibt statt auszubrennen. */
-  private fireball(p: THREE.Vector3, radius: number): void {
-    const hues = [0xffc04a, 0xff6a14, 0xc9300a];
-    for (let i = 0; i < 9; i++) {
+  /**
+   * Feuerball aus quellenden Ballen: glüht weiß auf, brennt in der Farbe aus
+   * und reißt zu Ruß auf. `power` steuert Menge und Dauer.
+   */
+  private fireball(p: THREE.Vector3, radius: number, color = 0xff7a1c, power = 1): void {
+    const n = Math.round(9 * power);
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * TAU + Math.random();
+      const out = i < 3 ? 0.12 : 0.55;
       this.haze.emit({
-        x: p.x + rnd(radius * 0.7),
-        y: p.y + rnd(radius * 0.35),
-        z: p.z + rnd(radius * 0.7),
-        vx: rnd(3),
-        vy: 0.8 + Math.random() * 2,
-        vz: rnd(3),
-        life: 0.22 + Math.random() * 0.22,
-        size: radius * (0.4 + Math.random() * 0.3),
-        grow: 1.7,
-        color: hues[i % 3],
-        boost: 1.5,
-        alpha: 0.88,
-        drag: 4,
-        type: PType.smoke,
+        x: p.x + Math.cos(a) * radius * out * 0.6,
+        y: p.y + rnd(radius * 0.25),
+        z: p.z + Math.sin(a) * radius * out * 0.6,
+        vx: Math.cos(a) * radius * out * 2.6,
+        vy: 1 + Math.random() * 2.4 + (i < 3 ? 1.2 : 0),
+        vz: Math.sin(a) * radius * out * 2.6,
+        life: (0.42 + Math.random() * 0.3) * (0.7 + power * 0.3),
+        size: radius * (i < 3 ? 0.85 : 0.5 + Math.random() * 0.3),
+        grow: 1.65,
+        color,
+        alpha: 0.95,
+        drag: 4.5,
+        type: PType.fire,
         rot: Math.random() * TAU,
-        spin: rnd(2),
+        spin: rnd(1.6),
       });
+    }
+    // Feuerzungen, die aus dem Ball schießen
+    for (let i = 0; i < Math.round(5 * power); i++) {
+      const a = Math.random() * TAU;
+      const sp = radius * (2.4 + Math.random() * 2);
+      this.haze.emit({ x: p.x, y: p.y, z: p.z, vx: Math.cos(a) * sp, vy: 2 + Math.random() * 4, vz: Math.sin(a) * sp, gravity: 7, drag: 1.6, life: 0.3 + Math.random() * 0.25, size: radius * 0.24, grow: 1.8, color, type: PType.fire, rot: Math.random() * TAU });
     }
   }
 
@@ -559,23 +577,7 @@ export class Effects {
 
   // ------------------------------------------------------- Licht
   flashLight(pos: THREE.Vector3, color: number, intensity: number, distance: number, dur: number): void {
-    // schwächsten aktuellen Blitz ersetzen
-    let best = this.lights[0];
-    let bv = Infinity;
-    for (const l of this.lights) {
-      const v = l.peak * Math.max(0, 1 - l.t / l.dur);
-      if (v < bv) {
-        bv = v;
-        best = l;
-      }
-    }
-    if (bv > intensity) return;
-    best.light.color.setHex(color);
-    best.light.distance = distance;
-    best.light.position.set(pos.x, pos.y + 0.6, pos.z);
-    best.peak = intensity;
-    best.dur = dur;
-    best.t = 0;
+    lightField.flash(pos.x, pos.y + 0.6, pos.z, color, distance, intensity * 0.12, dur);
   }
 
   // ------------------------------------------------------- Nachbilder
@@ -727,15 +729,7 @@ export class Effects {
       fx.mat.uniforms.uTime.value = this.time;
     }
 
-    for (const l of this.lights) {
-      if (l.t >= l.dur) {
-        l.light.intensity = 0;
-        continue;
-      }
-      l.t += dt;
-      const k = Math.max(0, 1 - l.t / l.dur);
-      l.light.intensity = l.peak * k * k;
-    }
+    lightField.update(dt);
 
     for (const g of this.ghosts) {
       if (g.used === 0) continue;

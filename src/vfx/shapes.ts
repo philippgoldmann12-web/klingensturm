@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { clamp } from '../math';
 import { GROUND_GLSL, groundUniform, surfaceHeight } from './ground';
+import { WARN_GLSL } from './warn';
 
 /**
  * Shader-Formen: Schnittbogen (fegt entlang der Schlagrichtung, heiße Kante,
@@ -16,6 +17,7 @@ uniform float uOuter;
 uniform float uLift;
 uniform float uHug;
 varying vec2 vUv;
+varying vec2 vAt;
 ${GROUND_GLSL}
 void main() {
   vUv = uv;
@@ -35,6 +37,7 @@ void main() {
   vec4 wp = modelMatrix * vec4(p, 1.0);
   // Bodenringe und Warnflächen folgen dem Gelände Punkt für Punkt
   if (uHug > 0.5) wp.y = groundY(wp.xz) + 0.12;
+  vAt = wp.xz;
   gl_Position = projectionMatrix * viewMatrix * wp;
 }
 `;
@@ -46,8 +49,13 @@ uniform float uAlpha;
 uniform float uBoost;
 uniform float uSeed;
 uniform vec3 uColor;
+uniform float uA0;
+uniform float uA1;
+uniform float uOuter;
+uniform float uTime;
 varying vec2 vUv;
-
+varying vec2 vAt;
+${WARN_GLSL}
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float noise(vec2 p) {
   vec2 i = floor(p);
@@ -97,13 +105,15 @@ void main() {
     hot = edge * (1.0 - uProg);
   } else {
     // Warnfläche: füllt sich von innen, Rand pulsiert
-    float rim = smoothstep(0.945, 0.965, v) * (1.0 - smoothstep(0.99, 1.0, v));
-    float fill = (1.0 - smoothstep(uProg - 0.02, uProg, v));
-    float front = smoothstep(uProg - 0.09, uProg - 0.01, v) * fill;
-    float stripes = 0.75 + 0.25 * step(0.5, fract(v * 7.0 - uProg * 3.0));
-    a = rim * (0.55 + 0.45 * uProg) + fill * 0.16 * stripes + front * 0.45 + 0.05;
-    a *= smoothstep(0.0, 0.12, uProg);
-    hot = step(0.92, uProg) * 0.5;
+    float span = uA1 - uA0;
+    float r = v * uOuter;
+    float edge = uOuter - r;
+    if (span < 6.2) edge = min(edge, min(u, 1.0 - u) * span * r);
+    vec4 c = warnLook(edge, v, u * span * uOuter, uProg, smoothstep(0.9, 1.0, uProg) * 0.6, uTime, vAt, uColor);
+    c *= uAlpha * smoothstep(0.0, 0.1, uProg);
+    if (c.a < 0.003) discard;
+    gl_FragColor = c;
+    return;
   }
   a = clamp(a * uAlpha, 0.0, 1.0);
   if (a < 0.004) discard;
@@ -149,6 +159,7 @@ export class Shapes {
   private base: THREE.ShaderMaterial;
   private color = new THREE.Color();
   private cursor = 0;
+  private time = { value: 0 };
 
   constructor(private scene: THREE.Scene) {
     this.geo = new THREE.PlaneGeometry(1, 1, 72, 3);
@@ -168,6 +179,7 @@ export class Shapes {
         uAlpha: { value: 1 },
         uBoost: { value: 1 },
         uSeed: { value: 0 },
+        uTime: { value: 0 },
         uColor: { value: new THREE.Color() },
         uHug: { value: 0 },
         uGround: { value: null },
@@ -190,6 +202,10 @@ export class Shapes {
       if (this.list.length < MAX_SHAPES) {
         const mat = this.base.clone();
         mat.uniforms.uGround = this.ground;
+        mat.uniforms.uTime = this.time;
+        // Schablone wird je nach Form an- und abgeschaltet (siehe unten)
+        mat.stencilRef = 1;
+        mat.stencilFunc = THREE.NotEqualStencilFunc;
         const mesh = new THREE.Mesh(this.geo, mat);
         mesh.frustumCulled = false;
         mesh.renderOrder = 5;
@@ -219,7 +235,9 @@ export class Shapes {
     s.mesh.geometry = mode >= 2 ? this.groundGeo : this.geo;
     // Warnflächen müssen lesbar bleiben: Gras und Bodenwellen dürfen sie nicht verdecken
     const warn = mode === 3;
-    (s.mesh.material as THREE.ShaderMaterial).depthTest = !warn;
+    const mat = s.mesh.material as THREE.ShaderMaterial;
+    mat.depthTest = !warn;
+    mat.stencilWrite = warn;
     s.mesh.renderOrder = warn ? 7 : 5;
     (s.u.uColor.value as THREE.Color).copy(this.color.setHex(o.color));
     return s;
@@ -310,6 +328,7 @@ export class Shapes {
   }
 
   update(dt: number): void {
+    this.time.value += dt;
     for (const s of this.list) {
       if (!s.active) continue;
       s.t += dt;

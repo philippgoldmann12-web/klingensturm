@@ -1,0 +1,1391 @@
+/*
+ * Kampf-HUD, Auswahlkarten, Schadenszahlen und Ansagen: Tiefe, Glanz und Reaktionen.
+ * Wird nach style.css und hud.css geladen und verfeinert deren Regeln. Pro Bild wird nur
+ * transform/opacity animiert; alles andere schaltet nur auf Ereignisse (Treffer, Heilung ...).
+ */
+
+/* ===================================================== Leben & Erfahrung */
+.hud .vitals .bars {
+  position: relative;
+}
+
+/* roter Puls um die Leiste bei wenig Leben (Herzschlag) */
+.vitals .bars::after {
+  content: '';
+  position: absolute;
+  inset: -6px -8px;
+  border-radius: 999px;
+  box-shadow: 0 0 26px 5px rgba(255, 40, 70, 0.75);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.vitals.low .bars::after {
+  animation: lowBeat var(--beat, 1.1s) ease-in-out infinite;
+}
+
+.vitals.low .level-badge {
+  animation: badgeBeat var(--beat, 1.1s) ease-in-out infinite;
+  border-color: rgba(255, 106, 120, 0.9);
+}
+
+@keyframes lowBeat {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  14% {
+    opacity: 0.95;
+  }
+  28% {
+    opacity: 0.15;
+  }
+  42% {
+    opacity: 0.7;
+  }
+  62% {
+    opacity: 0;
+  }
+}
+
+@keyframes badgeBeat {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  14% {
+    transform: scale(1.16);
+  }
+  28% {
+    transform: scale(1);
+  }
+  42% {
+    transform: scale(1.09);
+  }
+  60% {
+    transform: scale(1);
+  }
+}
+
+.vitals.hurt .bars {
+  animation: hpShake 0.3s ease-out;
+}
+
+@keyframes hpShake {
+  0% {
+    transform: translateX(0);
+  }
+  18% {
+    transform: translateX(-4px);
+  }
+  38% {
+    transform: translateX(3px);
+  }
+  62% {
+    transform: translateX(-2px);
+  }
+  100% {
+    transform: translateX(0);
+  }
+}
+
+.bar.hp {
+  height: 22px;
+  background: linear-gradient(180deg, rgba(3, 4, 12, 0.92), rgba(12, 14, 30, 0.82));
+  border-color: rgba(190, 206, 255, 0.22);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.7), 0 4px 14px rgba(0, 0, 0, 0.4);
+}
+
+/* nachlaufender Schadensbalken: bleibt kurz stehen und schmilzt dann ab */
+.bar .ghost {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #fff2d8, #f6a85c 60%, #c9692e);
+  opacity: 0.9;
+  transition: width 0.7s cubic-bezier(0.3, 0.7, 0.3, 1) 0.45s;
+}
+
+.bar.hp .fill {
+  background: linear-gradient(180deg, #ff9498 0%, #ee3f5e 44%, #aa1d42 100%);
+  box-shadow: 0 0 14px rgba(236, 70, 96, 0.5);
+}
+
+/* Glanzstreifen */
+.bar.hp .fill::after {
+  content: '';
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  top: 2px;
+  height: 36%;
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0));
+}
+
+/* Viertelmarken */
+.bar.hp::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: repeating-linear-gradient(90deg, transparent 0 calc(25% - 1px), rgba(6, 8, 20, 0.55) calc(25% - 1px) 25%);
+}
+
+/* Treffer und Heilung leuchten kurz über der Leiste */
+.bar.hp::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: inherit;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.vitals.hurt .bar.hp::before {
+  background: rgba(255, 255, 255, 0.55);
+  animation: barFlash 0.32s ease-out;
+}
+
+.bar.hp.heal::before {
+  background: radial-gradient(ellipse at 50% 50%, rgba(170, 255, 205, 0.85), rgba(90, 230, 150, 0.25) 70%);
+  animation: barFlash 0.7s ease-out;
+}
+
+@keyframes barFlash {
+  0% {
+    opacity: 0.95;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.bar.hp .txt {
+  z-index: 3;
+}
+
+.bar.xp {
+  height: 8px;
+  background: linear-gradient(180deg, rgba(3, 4, 12, 0.92), rgba(12, 14, 30, 0.82));
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.7);
+}
+
+.bar.xp .fill {
+  overflow: hidden;
+}
+
+.bar.xp .fill::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 30%, rgba(255, 255, 255, 0.85) 50%, transparent 70%);
+  transform: translateX(-110%);
+}
+
+.bar.xp.glint .fill::after {
+  animation: glint 0.7s ease-out;
+}
+
+@keyframes glint {
+  to {
+    transform: translateX(110%);
+  }
+}
+
+.level-badge {
+  position: relative;
+  background: radial-gradient(circle at 38% 26%, #3a4578, #0a0e1f 72%);
+  box-shadow: 0 0 16px rgba(232, 195, 122, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+.level-badge::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  border: 2px solid var(--gold);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.level-badge.up {
+  animation: badgeUp 0.8s cubic-bezier(0.2, 1.4, 0.4, 1);
+}
+
+.level-badge.up::after {
+  animation: badgeRing 0.8s ease-out;
+}
+
+@keyframes badgeUp {
+  0% {
+    transform: scale(1.7);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes badgeRing {
+  0% {
+    opacity: 0.9;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.3);
+  }
+}
+
+.wave-pill .wave.bump {
+  animation: waveBump 0.6s cubic-bezier(0.2, 1.4, 0.4, 1);
+}
+
+@keyframes waveBump {
+  0% {
+    transform: scale(1.35);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+/* ============================================================ Dock */
+.ability::before {
+  content: '';
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  top: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(220, 232, 255, 0.4), transparent);
+  pointer-events: none;
+}
+
+/* ====================================================== Superkugel (Flüssigkeit) */
+.super-orb .sorb {
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  overflow: hidden;
+  isolation: isolate;
+  background: radial-gradient(circle at 50% 30%, rgba(255, 255, 255, 0.07), rgba(4, 6, 12, 0.7) 70%);
+  box-shadow: inset 0 0 14px rgba(0, 0, 0, 0.75);
+}
+
+.super-orb .liquid {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 100%;
+  transform: translateY(calc((1 - var(--p)) * 100%));
+  transition: transform 0.6s cubic-bezier(0.3, 0.8, 0.3, 1);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--sc2) 78%, var(--sc)), var(--sc) 38%, color-mix(in srgb, var(--sc) 55%, #060912));
+  opacity: 0.92;
+}
+
+.super-orb .liquid .wave {
+  position: absolute;
+  left: 0;
+  top: -9px;
+  width: 200%;
+  height: 10px;
+  background: radial-gradient(circle at 50% 100%, color-mix(in srgb, var(--sc2) 78%, var(--sc)) 0 6px, transparent 6.5px) 0 0 / 18px 10px repeat-x;
+  animation: waveMove 3.2s linear infinite;
+}
+
+.super-orb .liquid .wave.w2 {
+  top: -6px;
+  opacity: 0.55;
+  background-image: radial-gradient(circle at 50% 100%, var(--sc) 0 5px, transparent 5.5px);
+  background-size: 14px 8px;
+  height: 8px;
+  animation-duration: 2.3s;
+  animation-direction: reverse;
+}
+
+@keyframes waveMove {
+  to {
+    transform: translateX(-18px);
+  }
+}
+
+.super-orb .sorb::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: radial-gradient(circle at 34% 24%, rgba(255, 255, 255, 0.4), transparent 38%);
+  pointer-events: none;
+}
+
+.super-orb.locked .liquid {
+  display: none;
+}
+
+.super-orb .sico {
+  position: relative;
+  z-index: 2;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.75)) grayscale(calc(1 - var(--p))) brightness(calc(0.6 + var(--p) * 0.4));
+}
+
+.super-orb .sring {
+  z-index: 2;
+}
+
+.super-orb .sring circle {
+  stroke-width: 3.5;
+}
+
+.super-orb .skey {
+  z-index: 3;
+}
+
+.super-orb.ready .sorb::after {
+  animation: orbShine 1.1s ease-in-out infinite;
+}
+
+@keyframes orbShine {
+  0%,
+  100% {
+    opacity: 0.6;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.super-orb::before {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  border: 3px solid var(--sc2);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.super-orb.pop::before {
+  animation: orbPop 0.75s ease-out;
+}
+
+@keyframes orbPop {
+  0% {
+    opacity: 0.95;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2);
+  }
+}
+
+/* ================================================================= Combo */
+.combo {
+  top: 33%;
+}
+
+.combo::before {
+  content: '';
+  position: absolute;
+  right: -26px;
+  top: -16px;
+  width: 230px;
+  height: 130px;
+  background: radial-gradient(ellipse at 70% 45%, rgba(3, 5, 14, 0.55), transparent 68%);
+  pointer-events: none;
+  z-index: -2;
+}
+
+.combo-glow {
+  position: absolute;
+  right: -34px;
+  top: -20px;
+  width: 260px;
+  height: 150px;
+  background: radial-gradient(ellipse at 72% 45%, color-mix(in srgb, var(--tier) 40%, transparent), transparent 70%);
+  opacity: calc(0.12 + var(--k, 0) * 0.88);
+  pointer-events: none;
+  z-index: -1;
+}
+
+.combo[data-tier='1'] .combo-num {
+  font-size: 68px;
+}
+.combo[data-tier='2'] .combo-num {
+  font-size: 76px;
+}
+.combo[data-tier='3'] .combo-num {
+  font-size: 86px;
+}
+
+.combo[data-tier='2'] .combo-rank,
+.combo[data-tier='3'] .combo-rank {
+  animation: rankPulse 0.7s ease-in-out infinite alternate;
+}
+
+@keyframes rankPulse {
+  to {
+    transform: scale(1.07);
+    opacity: 0.85;
+  }
+}
+
+.combo-rank {
+  transform-origin: right center;
+}
+
+.combo.tierup .combo-rank {
+  animation: rankSlam 0.5s cubic-bezier(0.2, 1.6, 0.4, 1);
+}
+
+@keyframes rankSlam {
+  0% {
+    transform: scale(2.2);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+.combo::after {
+  content: '';
+  position: absolute;
+  right: 6px;
+  top: 8px;
+  width: 70px;
+  height: 70px;
+  border-radius: 50%;
+  border: 3px solid var(--tier);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.combo.tierup::after {
+  animation: tierRing 0.65s ease-out;
+}
+
+@keyframes tierRing {
+  0% {
+    opacity: 0.9;
+    transform: scale(0.6);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.6);
+  }
+}
+
+.combo-time {
+  width: 120px;
+  height: 3px;
+  border-radius: 2px;
+}
+
+.combo-time div {
+  box-shadow: 0 0 8px var(--tier);
+}
+
+/* ============================================================== Boss-Leiste */
+.boss-wrap {
+  padding: 10px 18px 13px;
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(26, 12, 26, 0.92), rgba(10, 6, 14, 0.84));
+  border: 1px solid color-mix(in srgb, var(--boss, #e8415a) 38%, rgba(255, 255, 255, 0.1));
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.55), 0 0 30px color-mix(in srgb, var(--boss, #e8415a) 20%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.boss-wrap.enter {
+  animation: bossEnter 0.65s cubic-bezier(0.2, 1.2, 0.3, 1);
+}
+
+@keyframes bossEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(-16px) scale(0.9);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.boss-name::before,
+.boss-name::after {
+  content: '◆';
+  display: inline-block;
+  margin: 0 10px;
+  font-size: 0.6em;
+  vertical-align: 0.18em;
+  opacity: 0.75;
+}
+
+.boss-wrap .boss-bar {
+  height: 16px;
+  border-radius: 9px;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.8), rgba(20, 8, 20, 0.7));
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.75);
+}
+
+.boss-bar .ghost {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  background: linear-gradient(180deg, #fff2d8, #f6a85c 60%, #c9692e);
+  opacity: 0.85;
+  transition: width 0.8s cubic-bezier(0.3, 0.7, 0.3, 1) 0.5s;
+}
+
+.boss-wrap .boss-bar .fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  height: auto;
+}
+
+/* Glanzstreifen über der ganzen Leiste */
+.boss-bar::after {
+  content: '';
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  top: 1px;
+  height: 38%;
+  border-radius: 8px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.34), rgba(255, 255, 255, 0));
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* Phasenmarken: Kerben mit hellem Kern */
+.boss-wrap .boss-bar .boss-mark {
+  z-index: 3;
+  width: 4px;
+  margin-left: -2px;
+  opacity: 1;
+  background: linear-gradient(90deg, rgba(0, 0, 0, 0.7) 0 1px, #fff 1px 3px, rgba(0, 0, 0, 0.7) 3px);
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.55);
+}
+
+.boss-bar::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  background: #fff;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.boss-wrap.hurt .boss-bar {
+  animation: bossHit 0.24s ease-out;
+}
+
+.boss-wrap.hurt .boss-bar::before {
+  animation: barFlash 0.22s ease-out;
+  opacity: 0.4;
+}
+
+@keyframes bossHit {
+  0% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-3px);
+  }
+  60% {
+    transform: translateX(2px);
+  }
+  100% {
+    transform: translateX(0);
+  }
+}
+
+.boss-wrap.low .boss-bar .fill {
+  animation: bossLow 0.8s ease-in-out infinite alternate;
+}
+
+@keyframes bossLow {
+  to {
+    opacity: 0.68;
+  }
+}
+
+.boss-wrap.low .boss-hp-txt {
+  color: #ff9a8a;
+}
+
+/* ====================================================== Neuer Gegner (kompakt) */
+.enemy-intro {
+  right: 16px;
+  top: 16px;
+  width: 286px;
+  gap: 11px;
+  padding: 10px 14px 13px 10px;
+  border-radius: 12px;
+  border-left-width: 3px;
+  overflow: hidden;
+  background: linear-gradient(100deg, rgba(10, 12, 22, 0.93), rgba(10, 12, 22, 0.8));
+}
+
+.enemy-intro .ei-icon {
+  width: 42px;
+  height: 42px;
+  font-size: 24px;
+}
+
+.enemy-intro .ei-new {
+  font-size: 8.5px;
+}
+
+.enemy-intro .ei-name {
+  font-size: 18px;
+  margin: 1px 0 3px;
+}
+
+.enemy-intro .ei-tip {
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.enemy-intro .ei-time {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--c);
+  opacity: 0.75;
+  transform-origin: left;
+}
+
+.enemy-intro.show .ei-time {
+  animation: eiTime 5.2s linear forwards;
+}
+
+@keyframes eiTime {
+  to {
+    transform: scaleX(0);
+  }
+}
+
+/* ============================================================ Orte (Karten) */
+.lm-prompt {
+  padding: 7px 15px;
+  font-size: 14px;
+  border-radius: 11px;
+  background: linear-gradient(180deg, rgba(16, 20, 38, 0.93), rgba(8, 10, 20, 0.92));
+}
+
+.lm-prompt small {
+  font-size: 11.5px;
+}
+
+.lm-event {
+  left: 16px;
+  width: 244px;
+  gap: 6px;
+}
+
+.lme-card {
+  padding: 8px 12px 9px;
+  border-radius: 11px;
+  background: linear-gradient(180deg, rgba(16, 20, 38, 0.93), rgba(8, 10, 20, 0.9));
+}
+
+.lme-top {
+  font-size: 12.5px;
+}
+
+.lme-bar {
+  height: 6px;
+  margin: 6px 0 4px;
+}
+
+.lme-sub {
+  font-size: 10.5px;
+}
+
+.ore-prompt {
+  padding: 7px 15px;
+  font-size: 14px;
+  border-radius: 11px;
+}
+
+/* ===================================================== Schadenszahlen */
+.dmg {
+  font-size: 20px;
+  -webkit-text-stroke: 3.5px rgba(8, 6, 10, 0.88);
+}
+
+.dmg.crowd {
+  -webkit-text-stroke-width: 3px;
+}
+
+.dmg.crit {
+  font-size: 34px;
+  letter-spacing: 0.02em;
+  color: #ffe39a;
+  -webkit-text-stroke: 5px #2e0d03;
+  text-shadow: 0 0 7px rgba(255, 205, 90, 0.95), 0 4px 10px #000, 0 0 30px rgba(255, 140, 40, 0.9);
+}
+
+.dmg.crit::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 190%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 214, 120, 0.6), rgba(255, 150, 50, 0.18) 48%, transparent 68%);
+  transform: translate(-50%, -50%);
+  z-index: -1;
+  animation: critBurst 0.38s ease-out both;
+}
+
+@keyframes critBurst {
+  0% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(0.3);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.15);
+  }
+}
+
+.dmg.super {
+  font-size: 32px;
+}
+
+/* ================================================================ Ansagen */
+.announce {
+  top: 21%;
+  --ac: #e8c37a;
+}
+
+.announce[data-kind='win'] {
+  --ac: #7ff0cf;
+}
+.announce[data-kind='boss'] {
+  --ac: #ff6a5a;
+}
+
+.announce::before,
+.announce::after {
+  content: '';
+  position: absolute;
+  top: 28px;
+  width: min(22vw, 280px);
+  height: 2px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.announce::before {
+  right: calc(100% + 20px);
+  background: linear-gradient(90deg, transparent, var(--ac));
+  transform-origin: right center;
+}
+
+.announce::after {
+  left: calc(100% + 20px);
+  background: linear-gradient(270deg, transparent, var(--ac));
+  transform-origin: left center;
+}
+
+.announce.show::before,
+.announce.show::after {
+  animation: announceLine 2.4s cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+}
+
+@keyframes announceLine {
+  0% {
+    opacity: 0;
+    transform: scaleX(0);
+  }
+  14% {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: scaleX(1);
+  }
+}
+
+.announce.show {
+  animation: announceIn 2.4s cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+}
+
+@keyframes announceIn {
+  0% {
+    opacity: 0;
+    transform: translateX(-50%) scale(1.3);
+  }
+  11% {
+    opacity: 1;
+    transform: translateX(-50%) scale(1);
+  }
+  70% {
+    opacity: 1;
+    transform: translateX(-50%) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(-50%) translateY(-12px) scale(1.02);
+  }
+}
+
+.announce[data-kind='win'] .big {
+  color: #d9fff2;
+  text-shadow: 0 0 30px rgba(110, 240, 205, 0.55), 0 4px 24px rgba(0, 0, 0, 0.9);
+}
+
+.announce .big {
+  position: relative;
+}
+
+.announce[data-kind='boss'] .big::before {
+  content: '';
+  position: absolute;
+  left: -14vw;
+  right: -14vw;
+  top: 50%;
+  height: 150%;
+  z-index: -1;
+  transform: translateY(-50%);
+  background: linear-gradient(90deg, transparent, rgba(110, 8, 18, 0.6) 25%, rgba(110, 8, 18, 0.6) 75%, transparent);
+}
+
+.announce .small {
+  letter-spacing: 0.3em;
+  color: color-mix(in srgb, var(--ac) 40%, rgba(230, 224, 210, 0.8));
+}
+
+.banner.show {
+  animation: bannerPop 1.1s cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+}
+
+@keyframes bannerPop {
+  0% {
+    opacity: 0;
+    transform: translateX(-50%) scale(1.45);
+  }
+  14% {
+    opacity: 1;
+    transform: translateX(-50%) scale(1);
+  }
+  76% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(-50%) translateY(-12px);
+  }
+}
+
+/* ================================================== Auswahlkarten (3D) */
+.screen .cards {
+  perspective: 1100px;
+}
+
+.screen .card {
+  transform: translateY(var(--ty, 0)) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
+  transition: transform 0.14s ease-out, border-color 0.16s, box-shadow 0.16s, opacity 0.2s;
+  animation: cardDeal 0.55s cubic-bezier(0.17, 0.84, 0.32, 1.2) backwards;
+  animation-delay: calc(var(--i, 0) * 90ms + 60ms);
+  will-change: transform;
+}
+
+.screen .card:hover {
+  --ty: -8px;
+}
+
+.screen.guarded .card:hover {
+  --ty: 0;
+}
+
+@keyframes cardDeal {
+  0% {
+    opacity: 0;
+    transform: translateY(90px) rotateX(-26deg) scale(0.8);
+  }
+  35% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(0) rotateX(0) scale(1);
+  }
+}
+
+.screen .levelup-title {
+  animation: titleIn 0.5s cubic-bezier(0.2, 1, 0.3, 1) backwards;
+}
+
+.screen .levelup-sub {
+  animation: subIn 0.6s ease 0.15s backwards;
+}
+
+@keyframes titleIn {
+  from {
+    opacity: 0;
+    transform: scale(1.4) translateY(-10px);
+  }
+}
+
+@keyframes subIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+/* Lichtreflex, folgt der Maus */
+.card .glare {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  opacity: 0;
+  background: radial-gradient(circle at var(--mx, 50%) var(--my, 0%), rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0.08) 32%, transparent 58%);
+  transition: opacity 0.2s;
+}
+
+.card.tilt .glare {
+  opacity: 1;
+}
+
+.card.tilt {
+  transition: transform 0.07s linear, border-color 0.16s, box-shadow 0.16s, opacity 0.2s;
+}
+
+/* Seltenheit: Edelsteine oben links */
+.card .rar {
+  position: absolute;
+  top: 21px;
+  left: 20px;
+  display: flex;
+  gap: 4px;
+  pointer-events: none;
+}
+
+.card .rar i {
+  width: 9px;
+  height: 9px;
+  transform: rotate(45deg);
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+.card .rar i.on {
+  background: linear-gradient(135deg, #fff, var(--rarity, var(--rc, #e8c37a)));
+  border-color: var(--rarity, var(--rc, #e8c37a));
+  box-shadow: 0 0 8px var(--rarity, var(--rc, #e8c37a));
+}
+
+/* Besondere Karten bekommen einen kreisenden Lichtring */
+.card.epic .icon::before,
+.card.r-legendary .icon::before,
+.card.upgrade .icon::before {
+  content: '';
+  position: absolute;
+  inset: -14px;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, transparent 0 55%, color-mix(in srgb, var(--rarity, var(--rc, var(--sc, #ffd27a))) 85%, #fff) 80%, transparent);
+  -webkit-mask: radial-gradient(circle, transparent 60%, #000 62%, #000 69%, transparent 71%);
+  mask: radial-gradient(circle, transparent 60%, #000 62%, #000 69%, transparent 71%);
+  animation: spin 3.4s linear infinite;
+  pointer-events: none;
+}
+
+.card.epic::before,
+.card.r-legendary::before {
+  height: 4px;
+  box-shadow: 0 0 14px var(--rarity, var(--rc, #e8c37a));
+}
+
+.card.epic {
+  box-shadow: 0 26px 60px rgba(0, 0, 0, 0.55), 0 0 36px color-mix(in srgb, var(--rarity) 22%, transparent);
+}
+
+/* Auswahl-Moment */
+.screen.picking .card:not(.picked) {
+  opacity: 0;
+  transform: translateY(30px) scale(0.92);
+  transition: opacity 0.22s ease, transform 0.26s ease;
+  pointer-events: none;
+}
+
+.screen .card.picked {
+  z-index: 2;
+  pointer-events: none;
+  animation: cardPick 0.26s cubic-bezier(0.2, 0.8, 0.3, 1) forwards;
+}
+
+@keyframes cardPick {
+  0% {
+    transform: translateY(-8px) scale(1);
+  }
+  45% {
+    transform: translateY(-16px) scale(1.09);
+  }
+  100% {
+    transform: translateY(-22px) scale(1.14);
+    opacity: 0;
+  }
+}
+
+.card.picked .glare {
+  opacity: 1;
+  background: radial-gradient(circle at 50% 40%, rgba(255, 255, 255, 0.85), rgba(255, 230, 170, 0.35) 45%, transparent 72%);
+  animation: pickFlash 0.26s ease-out forwards;
+}
+
+@keyframes pickFlash {
+  0% {
+    opacity: 0;
+  }
+  30% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0.6;
+  }
+}
+
+.card.picked {
+  border-color: var(--rarity, var(--rc, #fff)) !important;
+  box-shadow: 0 0 60px color-mix(in srgb, var(--rarity, var(--rc, var(--sc, #ffd27a))) 80%, transparent) !important;
+}
+
+/* ================================================ weniger Bewegung */
+@media (prefers-reduced-motion: reduce) {
+  .super-orb .liquid .wave,
+  .vitals.low .bars::after,
+  .vitals.low .level-badge,
+  .combo[data-tier='2'] .combo-rank,
+  .combo[data-tier='3'] .combo-rank,
+  .boss-wrap.low .boss-bar .fill,
+  .card.epic .icon::before,
+  .card.r-legendary .icon::before,
+  .card.upgrade .icon::before {
+    animation: none;
+  }
+  .vitals.low .bars::after {
+    opacity: 0.6;
+  }
+  .screen .card,
+  .screen .levelup-title,
+  .screen .levelup-sub,
+  .boss-wrap.enter,
+  .vitals.hurt .bars,
+  .boss-wrap.hurt .boss-bar,
+  .combo.tierup .combo-rank,
+  .level-badge.up,
+  .wave-pill .wave.bump {
+    animation: none;
+  }
+  .bar .ghost,
+  .boss-bar .ghost,
+  .super-orb .liquid {
+    transition: none;
+  }
+}
+
+/* ================================================== Relikt- & Pakt-Karten wie die übrigen */
+.lm-modal .card {
+  --rarity: var(--rc, #e8c37a);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 30px 22px 22px;
+  border-radius: 16px;
+  background:
+    radial-gradient(130% 62% at 50% 0%, color-mix(in srgb, var(--rc, #e8c37a) 26%, transparent), transparent 72%),
+    linear-gradient(180deg, rgba(28, 33, 52, 0.95), rgba(11, 13, 24, 0.97));
+}
+
+.lm-modal .relic-card.r-legendary {
+  background:
+    radial-gradient(130% 62% at 50% 0%, rgba(255, 200, 80, 0.3), transparent 72%),
+    linear-gradient(180deg, rgba(44, 32, 14, 0.95), rgba(14, 12, 20, 0.97));
+}
+
+.lm-modal .card .icon {
+  position: relative;
+  flex: none;
+  width: 92px;
+  height: 92px;
+  font-size: 52px;
+  border-radius: 50%;
+  margin-bottom: 16px;
+  background: radial-gradient(circle at 50% 38%, color-mix(in srgb, var(--rc) 42%, #0c0f1c), #0a0c17 78%);
+  border: 2px solid color-mix(in srgb, var(--rc) 78%, transparent);
+  box-shadow: 0 0 34px color-mix(in srgb, var(--rc) 44%, transparent), inset 0 0 22px color-mix(in srgb, var(--rc) 32%, transparent);
+}
+
+.lm-modal .card .icon::after {
+  content: '';
+  position: absolute;
+  inset: -9px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--rc) 30%, transparent);
+}
+
+.lm-modal .card .icon .gi {
+  filter: drop-shadow(0 0 10px color-mix(in srgb, var(--rc) 70%, transparent));
+}
+
+.lm-modal .card .name {
+  font-size: 21px;
+  text-wrap: balance;
+}
+
+.lm-modal .card .desc {
+  font-size: 12.5px;
+  color: #cdc6b6;
+  min-height: 0;
+  margin-bottom: 8px;
+}
+
+.lm-modal .card .tag {
+  background: color-mix(in srgb, var(--rc) 14%, transparent);
+  color: var(--rc);
+  border-color: color-mix(in srgb, var(--rc) 45%, transparent);
+}
+
+.lm-modal .card .rc-asp {
+  margin-bottom: 14px;
+}
+
+.lm-modal .card .rc-syn {
+  margin-top: auto;
+}
+
+.lm-modal .relic-card .tag,
+.lm-modal .pact-card .tag {
+  margin-top: 12px;
+}
+
+#su-cards .card .desc {
+  margin-bottom: 12px;
+}
+
+@media (max-width: 1220px) {
+  .lm-modal .relic-cards .relic-card {
+    padding: 22px 14px 16px;
+  }
+  .lm-modal .card .icon {
+    width: 72px;
+    height: 72px;
+    font-size: 40px;
+    margin-bottom: 12px;
+  }
+}
+
+@media (max-width: 720px) {
+  .lm-modal .relic-cards {
+    flex-wrap: wrap;
+  }
+  .lm-modal .relic-cards .relic-card,
+  .lm-modal .card {
+    width: min(340px, 100%);
+    flex: 0 0 auto;
+    padding: 14px 16px;
+  }
+  .lm-modal .card .icon {
+    width: 52px;
+    height: 52px;
+    font-size: 30px;
+    margin-bottom: 8px;
+  }
+}
+
+@media (max-height: 460px) {
+  .lm-modal .relic-cards {
+    flex-wrap: nowrap;
+  }
+  .lm-modal .relic-cards .relic-card {
+    width: clamp(160px, 30vw, 250px);
+    flex: 0 1 auto;
+    padding: 8px 10px;
+  }
+  .lm-modal .card .icon {
+    width: 40px;
+    height: 40px;
+    font-size: 24px;
+    margin-bottom: 4px;
+  }
+  .lm-modal .card .name {
+    font-size: 13px;
+  }
+  .lm-modal .card .desc {
+    font-size: 10.5px;
+  }
+  .lm-modal .card .rc-asp {
+    margin-bottom: 4px;
+  }
+}
+
+/* ========================================== Schauplatz-Karte (Weltinfo) kompakt */
+body .realm-intro {
+  left: 16px;
+  top: 38%;
+  width: 252px;
+  padding: 11px 14px 12px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--w) 30%, transparent);
+  border-left: 3px solid var(--w);
+  background: linear-gradient(100deg, rgba(8, 10, 20, 0.93), rgba(8, 10, 20, 0.76));
+}
+
+body .realm-intro small {
+  font-size: 8.5px;
+}
+
+body .realm-intro h2 {
+  font-size: 18px;
+  margin: 1px 0 8px;
+}
+
+body .realm-intro ul {
+  gap: 6px;
+}
+
+body .realm-intro li {
+  gap: 9px;
+}
+
+body .realm-intro li em {
+  width: 24px;
+  height: 24px;
+  font-size: 13px;
+  border-radius: 7px;
+}
+
+body .realm-intro li p {
+  font-size: 10.5px;
+  line-height: 1.35;
+}
+
+body .realm-intro li b {
+  font-size: 11.5px;
+}
+
+@media (max-height: 520px) {
+  body .realm-intro li p {
+    display: none;
+  }
+  body .realm-intro {
+    width: 200px;
+    top: 30%;
+  }
+}
+
+/* ===================================================== Handy: Gegnerkarte ausweichen */
+@media (max-width: 640px) and (orientation: portrait) {
+  /* Wellenansage: eine Zeile, unter der Bossleiste */
+  .announce {
+    top: 27%;
+    width: 92vw;
+  }
+
+  .announce .big {
+    font-size: clamp(26px, 9vw, 38px);
+    letter-spacing: 0.14em;
+    white-space: nowrap;
+  }
+
+  .announce .small {
+    font-size: 9.5px;
+    letter-spacing: 0.16em;
+    text-wrap: balance;
+  }
+
+  body.touch-ui .hud .enemy-intro {
+    top: calc(132px + env(safe-area-inset-top, 0px));
+    right: 10px;
+    width: min(300px, calc(100vw - 20px));
+    padding: 8px 12px 11px 9px;
+  }
+  body.touch-ui .hud:has(.boss-wrap.active) .enemy-intro {
+    top: calc(224px + env(safe-area-inset-top, 0px));
+  }
+  body.touch-ui .hud:has(.enemy-intro.show) .combo {
+    top: 38%;
+  }
+}
+
+@media (max-height: 460px) {
+  body.touch-ui .hud .enemy-intro {
+    top: calc(8px + env(safe-area-inset-top, 0px));
+    right: calc(8px + env(safe-area-inset-right, 0px));
+    width: 232px;
+    gap: 8px;
+    padding: 6px 10px 9px 7px;
+  }
+  body.touch-ui .hud .enemy-intro .ei-icon {
+    width: 30px;
+    height: 30px;
+    font-size: 18px;
+  }
+  body.touch-ui .hud .enemy-intro .ei-name {
+    font-size: 15px;
+    margin: 0 0 2px;
+  }
+  body.touch-ui .hud .enemy-intro .ei-tip {
+    font-size: 10px;
+    line-height: 1.3;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+}
+
+/* ============================================== Vorwärmen unter dem Ladebild
+   Kopien der großen Einblendungen, praktisch unsichtbar: Der Browser übersetzt
+   ihre Effekte schon hier statt mitten im Kampf (siehe UI.prime). */
+.prime {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  overflow: hidden;
+  opacity: 0.004;
+  pointer-events: none;
+}
+
+.prime,
+.prime *,
+.prime *::before,
+.prime *::after {
+  animation-delay: -0.06s !important;
+  transition: none !important;
+}
+
+.prime.still,
+.prime.still *,
+.prime.still *::before,
+.prime.still *::after {
+  animation: none !important;
+}
+
+.prime.still .announce,
+.prime.still .banner {
+  opacity: 1;
+}

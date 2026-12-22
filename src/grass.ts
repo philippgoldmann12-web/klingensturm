@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mulberry32 } from './noise';
+import { sunDirection, sunTint } from './render/shared';
 
 /** Geländedaten als GPU-Textur: R = Höhe, G = Grasdichte, B = Farbvariation, A = Trockenheit. */
 export interface TerrainField {
@@ -114,7 +115,6 @@ export class Grass {
   constructor(
     scene: THREE.Scene,
     field: TerrainField,
-    sunDir: THREE.Vector3,
     private palette?: GrassPalette,
   ) {
     this.shared = {
@@ -125,15 +125,16 @@ export class Grass {
       uFieldSize: { value: field.size },
       uFieldExtent: { value: field.extent },
     };
-    const sun = sunDir.clone().normalize();
-    for (const ring of RINGS) scene.add(this.buildRing(ring, sun));
+    for (const ring of RINGS) scene.add(this.buildRing(ring));
   }
 
-  private buildRing(ring: Ring, sun: THREE.Vector3): THREE.Mesh {
+  private buildRing(ring: Ring): THREE.Mesh {
     const own = {
       uPatch: { value: ring.patch },
       uFade: { value: new THREE.Vector4(...ring.fade) },
       uShape: { value: new THREE.Vector2(ring.width, ring.height * (this.palette?.height ?? 1)) },
+      uSunDir: sunDirection,
+      uSunTint: sunTint,
     };
     const mat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
@@ -159,6 +160,7 @@ export class Grass {
           uniform float uPatch;
           uniform vec4 uFade;
           uniform vec2 uShape;
+          uniform vec3 uSunDir;
           varying vec3 vGrassCol;
           varying float vGrassTrans;
           vec4 sampleField(vec2 xz) {
@@ -233,7 +235,7 @@ export class Grass {
           tip = mix(tip, base, far * 0.45);
           vGrassCol = mix(base, tip, smoothstep(0.0, 1.0, h01)) * (0.85 + aRnd * 0.3);
           vec3 viewDirW = normalize(transformed - cameraPosition);
-          vGrassTrans = pow(max(dot(viewDirW, vec3(${sun.x.toFixed(4)}, ${sun.y.toFixed(4)}, ${sun.z.toFixed(4)})), 0.0), 3.0) * h01 * 0.9 * (1.0 - far * 0.7);
+          vGrassTrans = pow(max(dot(viewDirW, uSunDir), 0.0), 3.0) * h01 * 0.9 * (1.0 - far * 0.7);
           `,
         );
       shader.fragmentShader = shader.fragmentShader
@@ -241,7 +243,8 @@ export class Grass {
           '#include <common>',
           /* glsl */ `#include <common>
           varying vec3 vGrassCol;
-          varying float vGrassTrans;`,
+          varying float vGrassTrans;
+          uniform vec3 uSunTint;`,
         )
         .replace('vec4 diffuseColor = vec4( diffuse, opacity );', 'vec4 diffuseColor = vec4( vGrassCol, opacity );')
         .replace(
@@ -252,7 +255,7 @@ export class Grass {
         .replace(
           '#include <emissivemap_fragment>',
           /* glsl */ `#include <emissivemap_fragment>
-          totalEmissiveRadiance += vGrassCol * vec3(1.0, 0.85, 0.55) * vGrassTrans;`,
+          totalEmissiveRadiance += vGrassCol * vec3(1.0, 0.85, 0.55) * uSunTint * vGrassTrans;`,
         );
     };
 

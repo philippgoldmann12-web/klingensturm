@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import type { Enemy } from './enemies';
 import type { Game } from './game';
 import { clamp, easeOutCubic, lerp } from './math';
+import { lightField } from './render/lightField';
 import { PType } from './vfx/particles';
 import { makeGlowTexture } from './textures';
 
@@ -671,6 +672,7 @@ export class SuperSystem {
       if (!m.active) continue;
       m.pos.addScaledVector(m.vel, dt);
       m.mesh.position.copy(m.pos);
+      lightField.point(m.pos.x, m.pos.y, m.pos.z, 0xff7a2a, m.big ? 26 : 9, m.big ? 9 : 2.6);
       m.mesh.children[0].rotation.x += dt * 4;
       m.mesh.children[0].rotation.y += dt * 3;
       m.fxT -= dt;

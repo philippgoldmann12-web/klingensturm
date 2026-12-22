@@ -2,16 +2,18 @@ import * as THREE from 'three';
 import { getDifficulty } from './difficulty';
 import type { Game } from './game';
 import { icon } from './icons';
+import { createMarker, markers } from './markers';
 import { CRYSTALS, isWood, material, nodeCount, nodeYield, WOODS, type NodeId } from './meta';
 import type { Minigame } from './minigame';
 import { TAU, clamp } from './math';
 import { crystalCluster, Mining } from './mining';
 import { rock } from './models';
+import { lightField } from './render/lightField';
 import { makeGlowTexture } from './textures';
 import { buildWorldTree } from './treeModels';
 import { lightPillar, runeDisc } from './vfx/magic';
 import { Woodcutting } from './woodcutting';
-import type { Collider } from './world';
+import { detailed, type Collider } from './world';
 
 /**
  * Vorkommen auf der Karte: Kristalladern und Sonderbäume. Mit jeder Welle
@@ -64,13 +66,12 @@ export class Harvest {
   private near: MapNode | null = null;
   private clock = 0;
   private glowTex = makeGlowTexture();
-  private stone = new THREE.MeshStandardMaterial({ color: 0x3a343e, roughness: 0.95, flatShading: true });
+  private stone = detailed(new THREE.MeshStandardMaterial({ color: 0x5a525e, roughness: 0.95, flatShading: true }));
   private nextOre = bag(CRYSTALS);
   private nextWood = bag(WOODS);
 
   private layer: HTMLElement;
   private prompt: HTMLElement;
-  private proj = new THREE.Vector3();
 
   constructor(private game: Game) {
     this.layer = document.createElement('div');
@@ -163,11 +164,7 @@ export class Harvest {
     group.userData.mats = parts ? [parts.canopy, parts.trunk] : [];
     this.game.scene.add(group);
 
-    const marker = document.createElement('div');
-    marker.className = 'ore-mark hidden';
-    marker.style.setProperty('--c', `#${def.color.toString(16).padStart(6, '0')}`);
-    marker.innerHTML = `<i></i>${icon(def.icon)}<span></span>`;
-    this.layer.appendChild(marker);
+    const marker = createMarker(`#${def.color.toString(16).padStart(6, '0')}`, icon(def.icon));
 
     this.nodes.push({ kind, group, model, beacon, disc, marker, halo: halo.material, pos, t: -delay, tree: parts, obstacle, dist: 0 });
   }
@@ -275,6 +272,7 @@ export class Harvest {
       const want = BEAM * (hide ? 0.08 : clamp((n.dist - 3) / 8, 0.12, 1));
       beam.uStrength.value += (want - beam.uStrength.value) * fade;
       n.disc.rotation.y += dt * 0.7;
+      lightField.point(n.pos.x, n.pos.y + (n.tree ? 2.6 : 1.3), n.pos.z, def.color, n.tree ? 8 : 6.5, (n.tree ? 1.1 : 1.6) * (0.85 + Math.sin(this.clock * 2.1 + n.pos.x) * 0.15));
       n.halo.opacity += ((hide ? 0.05 : 0.32) - n.halo.opacity) * fade;
       if (n.dist < best) {
         best = n.dist;
@@ -284,7 +282,7 @@ export class Harvest {
 
     if (playing) {
       const byDist = this.nodes.filter((n) => n.t >= 0).sort((a, b) => a.dist - b.dist);
-      byDist.forEach((n, i) => (i < MARKERS ? this.placeMarker(n) : n.marker.classList.add('hidden')));
+      byDist.forEach((n, i) => i < MARKERS && this.placeMarker(n));
     }
 
     for (let i = this.leaving.length - 1; i >= 0; i--) {
@@ -307,30 +305,9 @@ export class Harvest {
     }
   }
 
+  /** Meldet den Wegweiser; Auswahl, Rand und Stapeln übernimmt src/markers.ts. */
   private placeMarker(n: MapNode): void {
-    const cam = this.game.camera;
-    this.proj.set(n.pos.x, n.pos.y + (n.tree ? 5.4 : 3.2), n.pos.z).applyMatrix4(cam.matrixWorldInverse);
-    const behind = this.proj.z > -0.1;
-    this.proj.applyMatrix4(cam.projectionMatrix);
-    let x = this.proj.x;
-    let y = this.proj.y;
-    if (behind) {
-      x = -x || 1;
-      y = -1;
-    }
-    // unten liegen Waffenleiste und Tastenhinweise
-    const off = behind || Math.abs(x) > 0.92 || y > 0.78 || y < -0.42;
-    if (off) {
-      const k = Math.max(Math.abs(x) / 0.92, y / 0.62, -y / 0.42, 1);
-      x /= k;
-      y /= k;
-    }
-    n.marker.classList.toggle('hidden', !off && n.dist < 7);
-    n.marker.classList.toggle('edge', off);
-    n.marker.style.left = `${((x + 1) / 2) * 100}%`;
-    n.marker.style.top = `${((1 - y) / 2) * 100}%`;
-    n.marker.style.setProperty('--a', `${Math.atan2(x * window.innerWidth, y * window.innerHeight)}rad`);
-    n.marker.querySelector('span')!.textContent = `${Math.round(n.dist)} m`;
+    markers.submit(n.marker, n.pos.x, n.pos.y + (n.tree ? 5.4 : 3.2), n.pos.z, n.dist, n.tree ? 1 : 1.25, 7);
   }
 
   // ============================================================ Minispiele

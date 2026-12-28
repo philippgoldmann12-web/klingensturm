@@ -53,9 +53,31 @@ Danach führt ein **Menü-Rundgang** durch Schwierigkeitswahl, Helden, Welten, S
 | `1` `2` `3` / Klick | Upgrade-Karte bei Stufenaufstieg wählen |
 | `E` | Kristallader abbauen / Sonderbaum fällen / Ort auf der Karte nutzen |
 | `R` | Fähigkeit des gewählten Helden |
-| `H` `R` `F` `C` `T` `O` (Startmenü) | Helden · Welten · Schmiede · Chronik · Tutorial · Einstellungen |
+| `K` `H` `R` `F` `C` `T` `O` (Startmenü) | Mit Freunden · Helden · Welten · Schmiede · Chronik · Tutorial · Einstellungen |
 | `Esc` / `P` | Pause (Klick auf den Pause-Bildschirm setzt fort, `O` öffnet die Einstellungen) |
 | `M` | Ton stumm schalten (wird gespeichert) |
+
+## Mit Freunden online
+
+Bis zu **vier Spieler** kämpfen gemeinsam gegen dieselbe Horde, jeder am eigenen Gerät (PC oder Handy, auch gemischt). Einen eigenen Server oder ein Konto braucht niemand.
+
+1. Einer klickt im Hauptmenü auf **Mit Freunden** (Taste `K`) → **Raum öffnen** und schickt den Link oder den fünfstelligen Code weiter.
+2. Die anderen öffnen den Link oder geben den Code unter **Mit Freunden** ein und melden sich bereit.
+3. Der Gastgeber wählt Welt und Schwierigkeit und startet. Wer später kommt, kann in die laufende Runde einsteigen und landet auf der Stufe der Gruppe.
+
+| Im Koop gilt | |
+| --- | --- |
+| Horde | Pro Mitspieler kommen 35 % mehr Gegner, und sie halten mehr aus (+50 %, Bosse +75 %) |
+| Beute | Jeder bekommt Erfahrung und Material selbst, niemand nimmt dem anderen etwas weg |
+| Karten | Das Spiel hält beim Auswählen nicht an; du bist solange geschützt, und die nächste Welle wartet kurz auf alle |
+| Am Boden | Wer fällt, bleibt liegen: Ein Mitspieler stellt sich ein paar Sekunden daneben und hilft auf. Ist die Welle geschafft, stehen alle wieder |
+| Ende | Liegen alle am Boden, ist die Runde vorbei und es geht zurück in den Raum |
+| Pause | Die Runde läuft weiter und dein Held steht ungeschützt da – also vorher in Sicherheit bringen |
+| Zeitlupe | Entfällt, weil alle in derselben Zeit spielen |
+
+Verlässt der Gastgeber den Raum, endet die Runde für alle. Bricht die Verbindung eines Gastes ab, kommt er über *Zurück zur Gruppe* wieder hinein; nach dem Neuladen der Seite geschieht das von selbst.
+
+Die Geräte sind direkt miteinander verbunden (WebRTC). Öffentliche Vermittler (PeerJS-Cloud und Nostr-Relais) helfen nur beim Finden, der Raumcode geht dabei nur als Prüfsumme hinaus. Wie bei jeder Direktverbindung können die Geräte die IP-Adresse des Gegenübers sehen. In sehr strengen Netzen (manche Firmen-, Schul- und Mobilfunknetze) kommt keine Direktverbindung zustande; dann hilft ein anderes WLAN oder ein Hotspot.
 
 ## Smartphone & Touch
 
@@ -335,6 +357,7 @@ In der Cheat-Konsole: `spawn alle` oder z. B. `spawn wurm 3`.
 - `src/game.ts` – Renderer, Kamera, Zustandsautomat, Wellen, Boss-Logik, Pointer-Lock-Handhabung
 - `src/tutorial/` – Tutorial: Lehrplan (`lessons.ts`), Ablauf in der Arena, Kapitelwahl und Menü-Rundgang
 - `src/sandbox.ts` – sperrt im Tutorial alles Speichern
+- `src/net/` – Koop: Raum und Treffpunkt (`room.ts`, `lobby.ts`), Verbindung (`signal.ts`, `link.ts`), gemeinsame Runde (`coop.ts`), Mitschnitt der Horde (`recorder.ts`), Mitspieler und Gegner auf fremden Bildschirmen (`ghost.ts`, `puppet.ts`)
 - `src/player.ts` – Spieler, Steuerung, Waffeninventar, Kombos & Spezialangriffe, Posen-Animation
 - `src/weapons.ts` – Waffenkatalog (Werte, Spezialangriffe, Modelle)
 - `src/supers.ts` – Superattacken: Auswahl, Aufladen, Inszenierung (Meteore, Blitze, Zeitstopp, Eis, Lichtstrahl, schwarzes Loch)
@@ -387,3 +410,4 @@ In der Cheat-Konsole: `spawn alle` oder z. B. `spawn wurm 3`.
 
 - Symbole: [game-icons.net](https://game-icons.net) von Lorc, Delapouite und Mitwirkenden, Lizenz [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) (eingefärbt, Auswahl in `src/icons.ts`).
 - Schriften: [Cinzel](https://fonts.google.com/specimen/Cinzel) und [Barlow](https://fonts.google.com/specimen/Barlow), SIL Open Font License 1.1, über [Fontsource](https://fontsource.org).
+- Koop-Verbindung: [PeerJS](https://peerjs.com) und [Trystero](https://github.com/dmotz/trystero), beide MIT-Lizenz.

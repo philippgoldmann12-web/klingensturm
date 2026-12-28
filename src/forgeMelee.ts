@@ -675,9 +675,7 @@ export class ForgeMelee {
     if (e.dead) e.corpseV.set(ball.vel.x * 0.55, 6, ball.vel.z * 0.55);
     else {
       e.applyStun(0.7);
-      e.vy = Math.max(e.vy, 3.4);
-      e.airborne = true;
-      e.airY = Math.max(e.airY, 0.02);
+      e.lift(3.4);
     }
   }
 
@@ -706,9 +704,8 @@ export class ForgeMelee {
       }
       b.pos.y = heightAt(b.pos.x, b.pos.z);
       if (owner) {
-        owner.pos.x = b.pos.x;
-        owner.pos.z = b.pos.z;
-        owner.kb.set(0, 0, 0);
+        owner.drag(b.pos.x - owner.pos.x, b.pos.z - owner.pos.z);
+        owner.halt();
       }
       const speed = Math.hypot(b.vel.x, b.vel.z);
       if (speed > 6) {
@@ -1306,8 +1303,7 @@ export class ForgeMelee {
           const d = Math.hypot(dx, dz);
           if (d > 4.6 || d < 0.3) continue;
           const move = Math.min(d - 0.3, (13 / Math.sqrt(e.mass)) * dt);
-          e.pos.x += (dx / d) * move;
-          e.pos.z += (dz / d) * move;
+          e.drag((dx / d) * move, (dz / d) * move);
           e.applyStun(0.12);
         }
         r.fx -= dt;

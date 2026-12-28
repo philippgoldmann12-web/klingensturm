@@ -103,6 +103,9 @@ export class HeroSystem {
     p.swapWeapons({ [before.melee]: this.def.weapons.melee, [before.ranged]: this.def.weapons.ranged });
   }
 
+  /** Koop: gleich löst der Held seine Fähigkeit aus */
+  onAbility: (() => void) | null = null;
+
   /** Ließe sich die Fähigkeit gerade auslösen? */
   get abilityReady(): boolean {
     return !!this.kit?.hud().ready;
@@ -158,7 +161,10 @@ export class HeroSystem {
       this.announce(this.store.record({ level: p.level }));
     }
     if (this.kit && !p.dead) {
-      if (abilityPressed && !p.superPose) this.kit.ability();
+      if (abilityPressed && !p.superPose) {
+        if (this.abilityReady) this.onAbility?.();
+        this.kit.ability();
+      }
       this.kit.update(dt);
     }
     if (this.news.length && (this.newsT -= dt) <= 0) {

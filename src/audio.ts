@@ -62,6 +62,8 @@ export class AudioSys {
   private musicVolume = .7;
   music: Music | null = null;
   private tabHidden = false;
+  /** Koop: so laut kommt an, was gerade ertönt (Entfernung zum Mitspieler) */
+  near = 1;
   /** ersetzt den Klangteppich der Heide */
   ambience: ((bus: AudioBus) => void) | null = null;
 
@@ -289,6 +291,8 @@ export class AudioSys {
     const ctx = this.ctx;
     if (!ctx || this.muted) return false;
     const t = ctx.currentTime;
+    // Ferne Geräusche sperren die eigenen nicht aus
+    if (this.near < 1) key = `~${key}`;
     if (t - (this.last[key] ?? -1) < gap) return false;
     this.last[key] = t;
     return true;
@@ -305,7 +309,7 @@ export class AudioSys {
 
   tone(o: ToneOpts): void {
     const ctx = this.ctx;
-    if (!ctx || !this.master) return;
+    if (!ctx || !this.master || this.near < 0.04) return;
     const t = ctx.currentTime + (o.delay ?? 0);
     const osc = ctx.createOscillator();
     const g = ctx.createGain();
@@ -313,7 +317,7 @@ export class AudioSys {
     osc.frequency.setValueAtTime(o.freq, t);
     if (o.to !== undefined) osc.frequency.exponentialRampToValueAtTime(Math.max(20, o.to), t + o.dur);
     g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(o.vol, t + (o.attack ?? 0.004));
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, o.vol * this.near), t + (o.attack ?? 0.004));
     g.gain.exponentialRampToValueAtTime(0.0001, t + o.dur);
     osc.connect(g);
     this.out(g, o.send ?? 0);
@@ -323,7 +327,7 @@ export class AudioSys {
 
   noise(o: NoiseOpts): void {
     const ctx = this.ctx;
-    if (!ctx || !this.master || !this.noiseBuf) return;
+    if (!ctx || !this.master || !this.noiseBuf || this.near < 0.04) return;
     const t = ctx.currentTime + (o.delay ?? 0);
     const src = ctx.createBufferSource();
     src.buffer = this.noiseBuf;
@@ -336,7 +340,7 @@ export class AudioSys {
     const g = ctx.createGain();
     const attack = o.attack ?? 0.002;
     g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(o.vol, t + attack);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, o.vol * this.near), t + attack);
     g.gain.exponentialRampToValueAtTime(0.0001, t + o.dur);
     src.connect(f).connect(g);
     this.out(g, o.send ?? 0);

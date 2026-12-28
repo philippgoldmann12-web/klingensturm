@@ -100,6 +100,11 @@ export class WeaponTrail {
     scene.add(this.mesh);
   }
 
+  set visible(on: boolean) {
+    this.mesh.visible = on;
+    if (!on) this.count = 0;
+  }
+
   setColor(hex: number, intensity = 1): void {
     (this.mat.uniforms.uColor.value as THREE.Color).setHex(hex);
     this.mat.uniforms.uPower.value = intensity;

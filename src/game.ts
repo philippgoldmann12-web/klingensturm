@@ -26,6 +26,8 @@ import { getDifficulty, setDifficulty, type DifficultyId } from './difficulty';
 import { clamp, damp, pick } from './math';
 import { PickupManager } from './pickups';
 import { markers } from './markers';
+import type { Coop } from './net/coop';
+import { Lobby } from './net/lobby';
 import { PostFX, RENDER_PROFILES } from './postfx';
 import { lightField } from './render/lightField';
 import { AutoScale } from './render/autoScale';
@@ -50,6 +52,13 @@ import { WorldScreen } from './worlds/screen';
 
 export type GameState = 'menu' | 'playing' | 'paused' | 'levelup' | 'weaponpick' | 'superpick' | 'relicpick' | 'mining' | 'console' | 'dead';
 type WaveState = 'idle' | 'intermission' | 'spawning' | 'fighting';
+const WAVE_STATES: WaveState[] = ['idle', 'intermission', 'spawning', 'fighting'];
+
+/** Wo in dieser Welle etwas auftaucht: [Art, Stelle, Verzögerung] */
+export interface WavePlan {
+  nodes: [string, THREE.Vector3, number][];
+  places: [string, THREE.Vector3][];
+}
 
 /** Wie sich ein Treffer anfühlt und aussieht. */
 export interface HitOpts {
@@ -69,6 +78,8 @@ export interface HitOpts {
   /** Schleichschaden (Auren): ohne Wucht und Taumeln */
   soft?: boolean;
   hideNumber?: boolean;
+  /** Brandschaden: gehört dem, der das Feuer gelegt hat */
+  burn?: boolean;
 }
 
 const COMBO_WINDOW = 2.8;
@@ -104,6 +115,11 @@ export class Game {
   readonly effects: Effects;
   readonly world: World;
   readonly player: Player;
+  private readonly alone: readonly Player[];
+  /** gemeinsame Runde übers Netz; null = allein unterwegs */
+  coop: Coop | null = null;
+  /** Räume gründen, beitreten und warten */
+  readonly lobby: Lobby;
   readonly enemies: EnemyManager;
   readonly projectiles: ProjectileManager;
   readonly pickups: PickupManager;
@@ -131,7 +147,7 @@ export class Game {
   private readonly worldScreen: WorldScreen;
   /** In dieser Runde gesammelt */
   private runLoot: Partial<Record<MatId, number>> = {};
-  private readonly footing: PlayerFooting;
+  readonly footing: PlayerFooting;
   private consolePrev: GameState | null = null;
   /** läuft gerade das Tutorial? Dann gibt es keine Wellen, und nichts wird gespeichert */
   tutorial: Tutorial | null = null;
@@ -172,6 +188,8 @@ export class Game {
   private intermissionT = 0;
   private spawnQueue: SpawnItem[] = [];
   private waveClock = 0;
+  /** Koop-Gast: so viele Gegner meldet der Gastgeber */
+  private remaining = 0;
   private boss: Enemy | null = null;
   /** schon vorgestellte neue Gegner */
   private seenTypes = new Set<EnemyType>();
@@ -245,6 +263,7 @@ export class Game {
     }
     this.footing = new PlayerFooting(this.scene);
     this.player = new Player(this.scene);
+    this.alone = [this.player];
     this.enemies = new EnemyManager(this.scene, this.world);
     this.projectiles = new ProjectileManager(this.scene, makeGlowTexture());
     this.pickups = new PickupManager(this.scene);
@@ -345,6 +364,10 @@ export class Game {
       this.audio.uiClick();
       this.tutorialMenu.open();
     };
+    this.lobby = new Lobby(this);
+    this.ui.onCoop = () => {
+      if (this.menuFree) this.openLobby();
+    };
     this.ui.onSettings = () => this.openSettings();
     this.ui.onChapters = () => this.leaveTutorial('chapters');
     this.ui.onForge = () => this.openSmithy();
@@ -354,15 +377,15 @@ export class Game {
     };
     this.ui.onWorlds = () => this.openWorlds();
     this.ui.onRestartForge = () => this.returnToMenu('forge');
-    this.ui.onPlayAgain = () => this.returnToMenu('play');
-    this.ui.onQuit = () => this.returnToMenu();
+    this.ui.onPlayAgain = () => this.returnToMenu(this.lobby.waiting ? undefined : 'play');
+    this.ui.onQuit = () => (this.coop ? this.lobby.quitRun() : this.returnToMenu());
     this.ui.onStart = () => this.startGame();
     this.ui.onDifficulty = (d) => {
       this.audio.start();
       this.audio.difficulty(d.id);
     };
     this.ui.onResume = () => this.resume();
-    this.ui.onRestart = () => this.returnToMenu();
+    this.ui.onRestart = () => (this.coop ? this.lobby.leaveRun() : this.returnToMenu());
     this.ui.onEquipSlot = (i) => {
       if (this.state === 'playing') this.player.equip(i, this);
     };
@@ -416,7 +439,10 @@ export class Game {
       }
       const tutorial = window.sessionStorage.getItem(TUTORIAL_FLAG);
       window.sessionStorage.removeItem(TUTORIAL_FLAG);
-      if (tutorial === 'chapters') this.tutorialMenu.open();
+      // eine Einladung zum Koop geht vor
+      const invited = this.lobby.resume();
+      if (invited) window.sessionStorage.removeItem(FORGE_FLAG);
+      else if (tutorial === 'chapters') this.tutorialMenu.open();
       else if (tutorial === 'tour') this.tutorialMenu.tour();
       else if (!loadTutorial().seen && this.state === 'menu' && !this.smithy.isOpen) this.tutorialMenu.welcome();
     } catch {
@@ -449,11 +475,55 @@ export class Game {
     this.applyLoadout();
     this.updateHeroHint();
     this.ui.setForgeHint(this.meta.hasAction());
-    this.ui.showStart();
+    this.homecoming();
+  }
+
+  /** Aus einem Nebenraum zurück: zur Gruppe, wenn man in einer ist, sonst ins Hauptmenü */
+  private homecoming(): void {
+    if (this.lobby.room) this.lobby.show();
+    else this.ui.showStart();
+  }
+
+  /** Koop: vom Treffpunkt kurz in Heldenhalle oder Schmiede */
+  visitFromLobby(where: 'hero' | 'forge'): void {
+    if (where === 'hero') this.openHall();
+    else this.openSmithy();
+  }
+
+  /** Koop: Die Runde beginnt, egal wo man gerade steckt */
+  leaveRooms(): void {
+    if (this.smithy.isOpen) this.smithy.close();
+    if (this.hall.isOpen) this.hall.close();
+    if (this.settings.isOpen) this.settings.close();
   }
 
   private updateHeroHint(): void {
     this.ui.setHeroHint(this.hero.store.hasNews(this.meta), this.hero.def.name);
+  }
+
+  /** Wer gerade kämpft: im Koop alle, die noch stehen */
+  get heroes(): readonly Player[] {
+    return this.coop ? this.coop.heroes : this.alone;
+  }
+
+  /** Sind Mitspieler dabei? Dann hält nichts die Zeit an. */
+  get shared(): boolean {
+    return this.coop !== null && this.coop.mates.size > 0;
+  }
+
+  /** Die Gegner hier sind nur Abbilder, gerechnet wird beim Gastgeber */
+  get puppets(): boolean {
+    return this.coop !== null && !this.coop.isHost;
+  }
+
+  /** So schnell läuft die Horde, die es auf diesen Spieler abgesehen hat (Abbau, Fällen) */
+  get huntPace(): number {
+    return this.state === 'mining' && this.harvest.worldRuns ? this.harvest.worldSpeed : 1;
+  }
+
+  /** Was in dieser Welle noch unberührt ist (für später dazukommende Mitspieler) */
+  get standing(): WavePlan {
+    return { nodes: this.harvest.standing, places: this.landmarks.open };
   }
 
   get relics() {
@@ -517,6 +587,7 @@ export class Game {
       !this.hall.isOpen &&
       !this.worldScreen.isOpen &&
       !this.tutorialMenu.isOpen &&
+      !this.lobby.isOpen &&
       !this.settings.isOpen
     );
   }
@@ -609,6 +680,14 @@ export class Game {
     this.worldScreen.open();
   }
 
+  private openLobby(code = ''): void {
+    this.dismissBoot();
+    this.audio.start();
+    this.audio.uiClick();
+    this.ui.hideStart();
+    this.lobby.open(code);
+  }
+
   private openSmithy(): void {
     if (!this.menuFree) return;
     this.dismissBoot();
@@ -622,7 +701,7 @@ export class Game {
     this.applyLoadout();
     this.ui.setForgeHint(this.meta.hasAction());
     this.updateHeroHint();
-    this.ui.showStart();
+    this.homecoming();
   }
 
   /** Für die Cheat-Konsole */
@@ -809,6 +888,7 @@ export class Game {
    * die mehreren Sekunden Shader-Kompilierung nach jeder Runde komplett weg.
    */
   returnToMenu(next?: 'forge' | 'chapters' | 'tour' | 'play'): void {
+    this.coop?.end();
     if (this.settings.isOpen) {
       this.settingsReturn = null;
       this.settings.close();
@@ -904,6 +984,8 @@ export class Game {
     } else if (next === 'play') {
       this.ui.showStart();
       this.startGame();
+    } else if (this.lobby.waiting) {
+      this.lobby.show();
     } else {
       this.ui.showStart();
     }
@@ -1007,6 +1089,30 @@ export class Game {
     this.startWave(1);
   }
 
+  /** Gemeinsame Runde: alle beginnen gleichzeitig, die Wellen schickt der Gastgeber. */
+  beginShared(coop: Coop, at: THREE.Vector3, yaw: number): void {
+    this.dismissBoot();
+    this.audio.start();
+    this.coop = coop;
+    this.applyLoadout();
+    this.hero.beginRun();
+    this.runLoot = {};
+    this.ui.setLoot(this.runLoot);
+    this.ui.hideStart();
+    this.ui.setDifficultyHud();
+    this.ui.showHud(true);
+    this.state = 'playing';
+    this.player.teleport(at, yaw);
+    this.cameraYaw = yaw + Math.PI;
+    this.cameraPitch = 0.3;
+    this.camTarget.set(at.x, at.y + 2, at.z);
+    this.discovery.onRunStart();
+    if (coop.isHost) this.startWave(1);
+    // die Maus lässt sich nur nach einem eigenen Klick fangen
+    if (this.touch.enabled) this.input.allowUnlocked = true;
+    else if (!this.input.locked && !this.input.allowUnlocked) this.lobby.askForMouse(() => this.requestLock('resume'));
+  }
+
   pauseFromUi(): void {
     this.pause();
   }
@@ -1041,7 +1147,7 @@ export class Game {
     const p = this.player.pos;
     if (this.player.pendingLevels > 0) {
       this.modalT = 0.85;
-      this.timeCtl.slowMo(1.4, 0.12);
+      this.slowMo(1.4, 0.12);
       this.audio.levelUp();
       this.ui.banner(`STUFE ${this.player.level}`, 'Aufgestiegen');
       this.effects.beam(p, 0xffc860, 0.8, 6.5, 0.9);
@@ -1051,10 +1157,10 @@ export class Game {
       this.punch(-2.5);
     } else {
       this.modalT = 0.85;
-      this.timeCtl.slowMo(1.3, 0.22);
+      this.slowMo(1.3, 0.22);
     }
     // Spielzeit läuft stark verlangsamt, diese Spanne deckt den ganzen Moment ab
-    this.player.invuln = Math.max(this.player.invuln, 0.6);
+    this.player.invuln = Math.max(this.player.invuln, this.shared ? 1.1 : 0.6);
   }
 
   private openLevelUp(): void {
@@ -1127,7 +1233,7 @@ export class Game {
   }
 
   private trySuper(): void {
-    if (this.supers.active) return;
+    if (this.supers.active || this.player.dead) return;
     if (!this.supers.owned) {
       if (this.superDeniedT <= 0) this.ui.banner('KEINE SUPERATTACKE', `Ab Stufe ${FIRST_SUPER_LEVEL} wählbar`);
       this.superDeniedT = 2;
@@ -1143,6 +1249,8 @@ export class Game {
 
   // --------------------------------------------------- Cheat-Konsole
   private openConsole(): boolean {
+    // gemeinsame Runden bleiben ehrlich
+    if (this.coop || this.lobby.isOpen) return false;
     if (this.state === 'playing') {
       this.consolePrev = 'playing';
       this.state = 'console';
@@ -1195,7 +1303,7 @@ export class Game {
   }
 
   /** Belohnung einer Stufe ohne Kartenauswahl (Cheats): zufällige Verbesserung, dazu ggf. eine Superattacke. */
-  private levelReward(level: number): void {
+  levelReward(level: number): void {
     const u = rollUpgrades(this.player, 1)[0];
     if (u) {
       this.player.upgrades[u.id] = (this.player.upgrades[u.id] ?? 0) + 1;
@@ -1217,6 +1325,7 @@ export class Game {
 
   /** Zeitlupe von außen (Superattacken). */
   slowMo(dur: number, enemyScale: number, playerScale = enemyScale): void {
+    if (this.shared) return;
     this.timeCtl.slowMo(dur, enemyScale, playerScale);
   }
 
@@ -1272,8 +1381,14 @@ export class Game {
     this.updateHud();
   }
 
-  onPlayerDeath(): void {
+  /** `final` = im Koop liegen alle am Boden, die Runde ist vorbei */
+  onPlayerDeath(final = false): void {
     if (this.state === 'dead') return;
+    if (this.shared && !final) {
+      this.fallDown();
+      return;
+    }
+    this.player.dead = true;
     // beim Sammeln gefallen: die HUD war ausgeblendet
     if (this.state === 'mining') this.ui.showHud(true);
     this.state = 'dead';
@@ -1294,18 +1409,43 @@ export class Game {
     this.ui.flashHit();
     this.shake(0.8);
     this.timeCtl.reset();
-    this.timeCtl.slowMo(1.6, 0.25);
+    this.slowMo(1.6, 0.25);
     this.combo = 0;
     this.ui.setCombo(0, 0);
     this.input.unlock();
   }
 
+  /** Koop: Man liegt am Boden, bis ein Mitspieler hilft oder die Welle geschafft ist. */
+  private fallDown(): void {
+    if (this.state === 'mining') {
+      this.harvest.abort();
+      this.ui.showHud(true);
+      this.state = 'playing';
+    }
+    this.modalT = 0;
+    this.combo = 0;
+    this.ui.setCombo(0, 0);
+    this.ui.setCharge('none', 0);
+    this.ui.flashHit();
+    this.shake(0.8);
+    this.coop!.onDown();
+  }
+
+  /** Koop: wieder auf die Beine, mit diesem Anteil des Lebens. */
+  standUp(ratio: number): void {
+    const p = this.player;
+    p.revive(ratio);
+    this.effects.beam(p.pos, 0x8dffa0, 0.9, 8, 0.9);
+    this.effects.ring(p.pos, 0x8dffa0, 0.5, 6, 0.7, 1, true);
+    this.audio.heal();
+    this.audio.charged();
+    this.ui.setHp(p.hp, p.stats.maxHp);
+  }
+
   // ------------------------------------------------------------- Wellen
   private startWave(n: number): void {
-    this.wave = n;
-    this.hero.onWave(n);
     const bossWave = n % 5 === 0;
-    const count = Math.min(95, Math.round(6 + n * 2.4 + Math.pow(n, 1.35) * 0.55));
+    const count = Math.min(this.shared ? 112 : 95, Math.round((6 + n * 2.4 + Math.pow(n, 1.35) * 0.55) * (this.coop?.crowd ?? 1)));
     const queue: { type: EnemyType; t: number }[] = [];
     const interval = clamp(0.5 - n * 0.018, 0.15, 0.5);
     let t = 0.5;
@@ -1342,12 +1482,25 @@ export class Game {
     queue.sort((a, b) => a.t - b.t);
 
     this.spawnQueue = this.bosses.shapeWave(n, queue);
+    const plan = this.openWave(n, null);
+    this.coop?.tell('wave', n, plan);
+  }
+
+  /**
+   * Alles, was eine neue Welle für den einzelnen Spieler bedeutet. Im Koop
+   * bekommen Gäste vom Gastgeber gesagt, wo Vorkommen und Orte auftauchen.
+   */
+  openWave(n: number, given: WavePlan | null): WavePlan {
+    const bossWave = n % 5 === 0;
+    this.wave = n;
+    this.hero.onWave(n);
     this.waveClock = 0;
     this.waveState = 'spawning';
     this.boss = null;
     this.ui.hideBoss();
-    const found = this.harvest.spawnWave(n);
-    this.discovery.onWaveStart(n);
+    const nodes = this.harvest.spawnWave(n, given?.nodes);
+    const found = this.harvest.summary;
+    const places = this.discovery.onWaveStart(n, given?.places);
     const day = this.world.day;
     day?.setWave(n, n === 1 ? 3 : 14);
 
@@ -1358,9 +1511,23 @@ export class Game {
       this.audio.waveStart();
       this.ui.announce(`Welle ${n}`, `${n === 1 ? 'Die Horde erwacht' : n % 5 === 4 ? 'Ein Boss naht …' : (day?.name ?? 'Sie kommen!')} · ${found}`);
     }
+    return { nodes, places };
+  }
+
+  /** Was der Gastgeber über den Stand der Welle meldet */
+  syncWave(state: number, remaining: number, pause: number): void {
+    this.waveState = WAVE_STATES[state] ?? 'fighting';
+    this.remaining = remaining;
+    this.intermissionT = pause;
+  }
+
+  /** …und was er davon wissen muss */
+  get waveInfo(): { state: number; remaining: number; pause: number } {
+    return { state: WAVE_STATES.indexOf(this.waveState), remaining: this.enemies.aliveCount + this.spawnQueue.length, pause: Math.max(0, this.intermissionT) };
   }
 
   private doSpawn(type: EnemyType, capped = true, elite?: AffixId[]): void {
+    const around = this.coop ? this.coop.anyone.pos : this.player.pos;
     // Obergrenzen für die gemeinen Spezialisten
     const row = capped ? NEW_ENEMY_TABLE.find((r) => r.type === type) : undefined;
     if (row) {
@@ -1370,12 +1537,12 @@ export class Game {
     }
     if (type === 'mimic') {
       // ohne Portal, als Kristallhaufen in Spielernähe
-      const pos = this.world.findSpawnPoint(this.player.pos.x, this.player.pos.z, 9, 22);
+      const pos = this.world.findSpawnPoint(around.x, around.z, 9, 22);
       this.enemies.spawn('mimic', pos, this.wave);
       return;
     }
     if (type === 'chain') {
-      const pos = this.world.findSpawnPoint(this.player.pos.x, this.player.pos.z, 23, 34);
+      const pos = this.world.findSpawnPoint(around.x, around.z, 23, 34);
       const a = Math.random() * Math.PI * 2;
       const p2 = pos.clone().add(new THREE.Vector3(Math.cos(a) * 3.2, 0, Math.sin(a) * 3.2));
       p2.y = this.world.heightAt(p2.x, p2.z);
@@ -1387,7 +1554,7 @@ export class Game {
       return;
     }
     if (type === 'goblin') {
-      const pos = this.world.findSpawnPoint(this.player.pos.x, this.player.pos.z, 13, 19);
+      const pos = this.world.findSpawnPoint(around.x, around.z, 13, 19);
       this.enemies.spawn('goblin', pos, this.wave);
       this.effects.portal(pos, 0xffd040, false);
       this.audio.coins();
@@ -1396,7 +1563,7 @@ export class Game {
     }
     if (type === 'worm') {
       // taucht nicht auf – gräbt sich gleich heran
-      const pos = this.world.findSpawnPoint(this.player.pos.x, this.player.pos.z, 20, 30);
+      const pos = this.world.findSpawnPoint(around.x, around.z, 20, 30);
       this.enemies.spawn('worm', pos, this.wave);
       this.effects.dust(pos, 10, 1.4, 0x7a6450, 1.4, 0.5);
       this.introduce('worm');
@@ -1405,7 +1572,7 @@ export class Game {
     const isBoss = type === 'boss';
     const minR = isBoss ? 15 : 23;
     const maxR = isBoss ? 21 : 38;
-    const pos = this.world.findSpawnPoint(this.player.pos.x, this.player.pos.z, minR, maxR);
+    const pos = this.world.findSpawnPoint(around.x, around.z, minR, maxR);
     if (isBoss) {
       this.bosses.spawnBoss(pos, this.bossName || pick(BOSS_NAMES));
     } else {
@@ -1463,7 +1630,14 @@ export class Game {
   }
 
   private updateWaves(dt: number): void {
+    const coop = this.coop;
+    if (coop && !coop.isHost) {
+      this.intermissionT = Math.max(0, this.intermissionT - dt);
+      return;
+    }
     if (this.waveState === 'intermission') {
+      // wer noch eine Waffe wählt, soll den Anfang nicht verpassen
+      if (coop?.hold(dt)) this.intermissionT = Math.max(this.intermissionT, 1.5);
       this.intermissionT -= dt;
       if (this.intermissionT <= 0) this.startWave(this.wave + 1);
       return;
@@ -1473,7 +1647,8 @@ export class Game {
       while (this.spawnQueue.length > 0 && this.spawnQueue[0].t <= this.waveClock) {
         if (this.enemies.aliveCount >= 115) break;
         const item = this.spawnQueue.shift()!;
-        this.doSpawn(item.type, true, item.elite);
+        if (coop) coop.loud(() => this.doSpawn(item.type, true, item.elite));
+        else this.doSpawn(item.type, true, item.elite);
       }
       if (this.spawnQueue.length === 0) this.waveState = 'fighting';
       return;
@@ -1488,26 +1663,37 @@ export class Game {
         if (e.dormant) dormant++;
       }
       if (alive > 0 && alive === dormant) {
-        for (const e of this.enemies.list) if (e.dormant) e.beh?.wake?.(e, this);
+        for (const e of this.enemies.list) {
+          if (!e.dormant) continue;
+          if (coop) coop.loud(() => e.beh?.wake?.(e, this), e.pos);
+          else e.beh?.wake?.(e, this);
+        }
       }
       if (this.enemies.aliveCount === 0) {
-        this.waveState = 'intermission';
-        this.intermissionT = 3;
-        this.discovery.onWaveClear(this.wave);
-        this.audio.waveStart();
-        // alles Liegengebliebene einsammeln, dazu eine Prämie
-        this.pickups.collectAllLoot();
-        const bonus = Math.max(1, Math.round((1 + Math.floor(this.wave / 2)) * getDifficulty().loot));
-        this.collectMaterial('stahl', bonus);
-        if (this.wave % 3 === 0) {
-          this.pendingWeaponPick = true;
-          this.ui.announce('Welle geschafft', 'Eine neue Waffe wartet auf dich');
-        } else {
-          this.ui.announce('Welle geschafft', `+${bonus} Schattenstahl für die Schmiede`);
-        }
-        this.healPlayer(this.player.stats.maxHp * 0.07);
+        this.waveCleared();
+        coop?.tell('cleared');
       }
     }
+  }
+
+  /** Welle geschafft: Beute, Prämie, Atempause */
+  waveCleared(): void {
+    this.waveState = 'intermission';
+    this.intermissionT = this.shared ? 4 : 3;
+    if (this.player.dead) this.coop?.rise(0.5);
+    this.discovery.onWaveClear(this.wave);
+    this.audio.waveStart();
+    // alles Liegengebliebene einsammeln, dazu eine Prämie
+    this.pickups.collectAllLoot();
+    const bonus = Math.max(1, Math.round((1 + Math.floor(this.wave / 2)) * getDifficulty().loot));
+    this.collectMaterial('stahl', bonus);
+    if (this.wave % 3 === 0) {
+      this.pendingWeaponPick = true;
+      this.ui.announce('Welle geschafft', 'Eine neue Waffe wartet auf dich');
+    } else {
+      this.ui.announce('Welle geschafft', `+${bonus} Schattenstahl für die Schmiede`);
+    }
+    this.healPlayer(this.player.stats.maxHp * 0.07);
   }
 
   // --------------------------------------------------------- Kampf-Logik
@@ -1561,17 +1747,35 @@ export class Game {
     opts: HitOpts = {},
   ): void {
     if (e.gone) return;
-    if (e.dormant) e.beh?.wake?.(e, this);
-    amount *= e.takenMul * (e.buffT > 0 ? 0.6 : 1) * this.hero.damageMult(e, source);
+    const coop = this.coop;
+    const guest = this.puppets;
+    if (coop && opts.burn) {
+      const deal = { ...opts, burn: false };
+      coop.burn(e, amount, () => this.damageEnemy(e, amount, crit, dirX, dirZ, knockback, source, deal));
+      return;
+    }
+    // Treffer eines Mitspielers (oder der Welt), den der Gastgeber nur verrechnet
+    const foreign = coop !== null && coop.credit !== null;
+    if (e.dormant && !guest) {
+      if (coop) coop.loud(() => e.beh?.wake?.(e, this), e.pos);
+      else e.beh?.wake?.(e, this);
+    }
+    const soak = e.takenMul * (e.buffT > 0 ? 0.6 : 1);
+    amount *= soak * (foreign ? 1 : this.hero.damageMult(e, source));
+    const before = amount;
     const dealt = this.bosses.modifyDamage(e, amount, dirX, dirZ, opts, source);
     if (dealt === null) return;
     amount = dealt;
     const dot = source === 'dot';
     const relic = !!opts.relic;
-    const boost = this.relics.modifyDamage(this, e, amount, crit, source, relic);
-    amount = boost.amount;
-    crit = boost.crit;
+    const boost = foreign ? null : this.relics.modifyDamage(this, e, amount, crit, source, relic);
+    if (boost) {
+      amount = boost.amount;
+      crit = boost.crit;
+    }
     const quiet = dot || !!opts.soft;
+    // ohne das, was der Gastgeber ohnehin selbst abzieht
+    if (guest) coop!.hit(e, before > 0 ? amount / (soak * (dealt / before)) : 0, crit, dirX, dirZ, knockback, source, opts);
     // Kontaktpunkt: auf der Seite, von der der Schlag kommt
     const point = this.tmpHit.set(e.pos.x - dirX * e.radius * 0.55, e.pos.y + e.height * 0.55, e.pos.z - dirZ * e.radius * 0.55);
     if (!quiet) {
@@ -1588,17 +1792,29 @@ export class Game {
         this.effects.sparks(point, dirX, 0.4, dirZ, color, 4, 9, 0.5);
       }
     }
-    e.takeDamage(amount, dirX, dirZ, knockback, this, !quiet, { heavy: opts.heavy, launch: opts.launch, crit });
-    if (!quiet && !relic) this.tutorial?.onHit({ enemy: e, source, heavy: source === 'sword' && this.player.heavyActive });
-    if (!relic) this.hero.onHit(e, crit, source);
-    if (!quiet && !opts.bonded) this.forgeRanged.damaged(e, amount);
-    if (!quiet && !opts.bonded) this.realm.struck(e);
-    if (!e.dead) e.beh?.onHit?.(e, this, amount);
+    const blow = { heavy: opts.heavy, launch: opts.launch, crit };
+    if (guest) coop!.strike(e, amount, dirX, dirZ, knockback, !quiet, blow);
+    else e.takeDamage(amount, dirX, dirZ, knockback, this, !quiet, blow);
+    if (!foreign) {
+      if (!quiet && !relic) this.tutorial?.onHit({ enemy: e, source, heavy: source === 'sword' && this.player.heavyActive });
+      if (!relic) this.hero.onHit(e, crit, source);
+      if (!quiet && !opts.bonded) this.forgeRanged.damaged(e, amount);
+    }
+    if (!guest) {
+      if (!quiet && !opts.bonded) {
+        if (coop) coop.loud(() => this.realm.struck(e), e.pos);
+        else this.realm.struck(e);
+      }
+      if (!e.dead && e.beh?.onHit) {
+        if (coop) coop.loud(() => e.beh!.onHit!(e, this, amount), e.pos);
+        else e.beh.onHit(e, this, amount);
+      }
+    }
     if (!opts.hideNumber) {
       const top = new THREE.Vector3(e.pos.x, e.pos.y + e.height + 0.25, e.pos.z);
       this.ui.spawnDamageText(top, String(Math.max(1, Math.round(amount))), source === 'super' ? 'super' : crit ? 'crit' : quiet ? 'dot' : source === 'bow' ? 'arrow' : 'normal', e.id);
     }
-    if (quiet || relic) return;
+    if (quiet || relic || !boost) return;
     this.combo++;
     this.comboT = COMBO_WINDOW;
     this.chronicle.onCombo(this.combo, this);
@@ -1609,19 +1825,22 @@ export class Game {
     this.relics.onHit(this, e, amount, crit, source, boost.lucky, boost.windCrit);
   }
 
-  onEnemyKilled(e: Enemy): void {
+  /** `mine` = selbst erlegt; Beute und Erfahrung bekommen im Koop alle */
+  onEnemyKilled(e: Enemy, mine = true): void {
     if (this.bosses.quietKill(e)) return;
-    this.kills++;
-    this.hero.onKill(e);
+    if (mine) {
+      this.kills++;
+      this.hero.onKill(e);
+    }
     if (e.type !== 'wraith' && e.type !== 'goblin' && e.type !== 'tick') {
       this.soulSites.push({ x: e.pos.x, z: e.pos.z, t: this.elapsed });
       if (this.soulSites.length > 40) this.soulSites.shift();
     }
-    this.supers.onKill(this, e);
-    this.forgeMelee.onKill(this, e);
+    this.supers.onKill(this, e, mine ? 1 : 0.35);
+    if (mine) this.forgeMelee.onKill(this, e);
     this.bosses.onKill(e);
     this.dropLoot(e);
-    this.discovery.onKill(e);
+    this.discovery.onKill(e, mine);
     const isBoss = e.type === 'boss';
     if (isBoss) {
       // ein zweiter Boss (Konsole) behält die Leiste
@@ -1634,7 +1853,7 @@ export class Game {
       this.ui.announce('BOSS BESIEGT', 'Die Horde gerät ins Wanken');
       this.pickups.spawnXpBurst(e.pos, e.xpValue, 12);
       for (let i = 0; i < 4; i++) this.pickups.spawnOrb(e.pos, 'heal', 0.14);
-      this.timeCtl.slowMo(2.2, 0.18);
+      this.slowMo(2.2, 0.18);
       this.screenFlash(0xffc8a0, 0.5);
       this.punch(-5);
       return;
@@ -1650,7 +1869,7 @@ export class Game {
     }
     // letzter Gegner der Welle: kurzer Moment zum Genießen
     if (this.state === 'playing' && this.waveState === 'fighting' && this.enemies.aliveCount === 0 && !this.player.dead) {
-      this.timeCtl.slowMo(1.1, 0.22);
+      this.slowMo(1.1, 0.22);
       this.punch(-3.5);
     }
     // Gelegentlich Heilung fallen lassen
@@ -1698,7 +1917,7 @@ export class Game {
 
   onPerfectDodge(): void {
     this.tutorial?.onPerfectDodge();
-    this.timeCtl.slowMo(1.1, 0.28, 0.85);
+    this.slowMo(1.1, 0.28, 0.85);
     this.audio.perfectDodge();
     this.ui.banner('PERFEKT AUSGEWICHEN', 'Nächster Schlag ist kritisch');
     this.player.grantRiposte();
@@ -1755,10 +1974,12 @@ export class Game {
       // Bildschirmen steht er rechts neben dem Menü
       const a = MENU_AZIMUTH + Math.sin(this.menuTime * 0.13) * 0.13;
       const wide = cam3.aspect > 1.3;
-      const r = wide ? 5.9 : 9.5;
+      const r = (wide ? 5.9 : 9.5) + this.lobby.zoom;
       const q = this.player.pos;
-      cam3.position.set(q.x + Math.sin(a) * r, q.y + 1.5 + Math.sin(this.menuTime * 0.21) * 0.07, q.z + Math.cos(a) * r);
-      cam3.lookAt(q.x, q.y + (wide ? 1.32 : 1.9), q.z);
+      const qx = q.x + Math.cos(a) * this.lobby.shift;
+      const qz = q.z - Math.sin(a) * this.lobby.shift;
+      cam3.position.set(qx + Math.sin(a) * r, q.y + 1.5 + Math.sin(this.menuTime * 0.21) * 0.07, qz + Math.cos(a) * r);
+      cam3.lookAt(qx, q.y + (wide ? 1.32 : 1.9), qz);
       cam3.fov = 40;
       const w = window.innerWidth;
       const h = window.innerHeight;
@@ -1896,7 +2117,7 @@ export class Game {
     this.ui.setXp(p.xp, p.xpNext, p.level);
     this.hero.updateHud();
     this.ui.setKills(this.kills);
-    const remaining = this.enemies.aliveCount + this.spawnQueue.length;
+    const remaining = this.puppets ? this.remaining : this.enemies.aliveCount + this.spawnQueue.length;
     this.ui.setWave(this.wave, remaining, this.waveState === 'intermission' ? this.intermissionT : null, this.runTime);
     const chargingSword = p.swordCharge > 0.002;
     const kind = chargingSword ? 'sword' : p.bowDrawing ? 'bow' : 'none';
@@ -1922,6 +2143,14 @@ export class Game {
     this.tick(dt);
   };
 
+  /** Koop: Im verdeckten Fenster zeichnet der Browser nicht mehr, die Runde läuft trotzdem weiter. */
+  hiddenTick(): void {
+    const now = performance.now();
+    const dt = clamp((now - this.lastTime) / 1000, 0.001, 0.1);
+    this.lastTime = now;
+    this.tick(dt, false);
+  }
+
   /** Tiefenschärfe: im Menü und hinter Auswahlkarten verschwimmt die Welt hinter dem Helden. */
   private updateFocus(dt: number): void {
     const menu = this.state === 'menu';
@@ -1944,6 +2173,7 @@ export class Game {
     this.hero.update(t.player, ability);
     this.forgeMelee.update(t.player, this);
     this.supers.update(real, this);
+    this.coop?.updateMates(t.player, real);
     this.enemies.update(t.world, this, real);
     this.bosses.update(t.world, real);
     if (!this.tutorial) this.realm.update(t.world);
@@ -1961,9 +2191,22 @@ export class Game {
     this.ui.setCombo(this.combo, this.comboT / COMBO_WINDOW);
   }
 
-  private tick(dt: number): void {
+  /** Koop: Die anderen kämpfen weiter, während man wählt, sammelt oder pausiert. */
+  private away(dt: number, pace: number, t: { player: number; world: number; fx: number }): void {
+    this.runTime += dt;
+    this.updateCamera(dt, false);
+    this.simulate(pace, t, IDLE_CONTROLS, false);
+    this.updateHud();
+    this.world.update(t.world, this.player.pos, this.camera.position);
+    this.ui.updateDamage(dt, this.camera);
+  }
+
+  private tick(dt: number, draw = true): void {
     this.elapsed += dt;
     this.frameHits = 0;
+    this.lobby.frame(dt);
+    this.coop?.frame(dt);
+    const shared = this.shared;
     if (this.audio.music) {
       let near = 0;
       for (const e of this.enemies.list) {
@@ -1975,9 +2218,9 @@ export class Game {
         : this.boss && !this.boss.dead ? 'boss' : this.waveState === 'intermission' ? 'rest' : 'fight';
       this.audio.music.update(scene, Math.min(1, pressure), this.state !== 'playing' && this.state !== 'menu' && this.state !== 'dead');
     }
-    const running = this.state === 'playing' || this.state === 'dead';
+    const running = this.state === 'playing' || this.state === 'dead' || (shared && this.state !== 'menu');
     // Sammeln: die Horde schläft nicht, läuft aber langsamer (Erz halbes, Holz Viertel-Tempo)
-    const digging = this.state === 'mining' && this.harvest.worldRuns;
+    const digging = !shared && this.state === 'mining' && this.harvest.worldRuns;
     const pace = dt * GAME_TEMPO;
     const slow = digging ? pace * this.harvest.worldSpeed : dt;
     const t = running ? this.timeCtl.step(pace) : { player: slow, world: slow, fx: slow };
@@ -2044,6 +2287,7 @@ export class Game {
         }
         this.updateCamera(dt, true);
         this.player.showcase(dt, MENU_AZIMUTH - 0.42, this);
+        this.lobby.showcase(dt, MENU_AZIMUTH - 0.42);
         this.world.update(dt, this.player.pos, this.camera.position);
         this.effects.update(dt);
         this.camera.updateMatrixWorld();
@@ -2086,7 +2330,7 @@ export class Game {
         this.simulate(pace, t, this.input, this.input.pressed('KeyR'));
 
         // Tod durch Gegner?
-        if (this.player.dead) {
+        if (this.player.dead && !shared) {
           this.input.endFrame();
           break;
         }
@@ -2095,7 +2339,7 @@ export class Game {
         this.world.update(t.world, this.player.pos, this.camera.position);
         this.ui.updateDamage(dt, this.camera);
 
-        if (this.supers.active) {
+        if (this.supers.active || this.player.dead) {
           // Auswahlfenster warten, bis die Superattacke vorbei ist
         } else if (this.modalT > 0) {
           this.modalT -= dt;
@@ -2116,6 +2360,10 @@ export class Game {
       case 'relicpick':
       case 'console':
       case 'paused': {
+        if (shared) {
+          this.away(dt, pace, t);
+          break;
+        }
         // eingefroren – nur Kamera/Himmel aktuell halten
         this.updateCamera(0, false);
         this.applyCameraFx(0);
@@ -2124,6 +2372,10 @@ export class Game {
         break;
       }
       case 'mining': {
+        if (shared) {
+          this.away(dt, pace, t);
+          break;
+        }
         this.updateCamera(digging ? slow : 0, false);
         if (digging) {
           this.runTime += dt;
@@ -2153,6 +2405,7 @@ export class Game {
         if (this.deadT > 0.9 && !this.deathShown) {
           this.deathShown = true;
           this.ui.showGameOver(this.player.level, this.wave, this.kills, this.runTime, this.runLoot);
+          this.coop?.hud.results();
         }
         break;
       }
@@ -2165,10 +2418,13 @@ export class Game {
     this.input.endFrame();
     const orbs = this.landmarks.reachable && this.harvest.reachable;
     this.harvest.updateWorld(running || digging ? t.world : 0, orbs && this.landmarks.nearDist <= this.harvest.nearDist);
-    this.discovery.update(this.state === 'playing' || digging ? t.world : 0, orbs && this.harvest.nearDist < this.landmarks.nearDist);
+    this.discovery.update(this.state === 'playing' || digging || shared ? t.world : 0, orbs && this.harvest.nearDist < this.landmarks.nearDist);
     if (this.state === 'mining') this.harvest.update(dt);
     this.ui.updateFps(dt);
     this.touch.update();
+    this.coop?.flush();
+    if (!draw) return;
+    this.coop?.hud.place();
     markers.flush(this);
     this.postfx.ground = this.player.pos.y;
     this.updateFocus(dt);

@@ -203,6 +203,18 @@ export const BASE_STATS: PlayerStats = {
 /** Spezialangriffe, die keinen eigenen Schwungbogen zeichnen – nur sie bekommen die Klingenspur */
 const BLADE_TRAIL = new Set<HeavyKind | 'quick'>(['chime', 'fan', 'maul', 'tide', 'slam', 'firewave', 'frostnova', 'storm']);
 
+/** Handlungen, die im Koop übertragen werden */
+export type HeroAct = 'quick' | 'heavy' | 'draw' | 'loose' | 'lower' | 'dash';
+
+/** Steuerung eines Abbilds: gefüllt aus den Meldungen des Mitspielers */
+export interface MimicControls extends Controls {
+  left: boolean;
+  right: boolean;
+  leftPressed: boolean;
+  rightPressed: boolean;
+  dash: [number, number] | null;
+}
+
 export class Player {
   readonly group = new THREE.Group();
   readonly pos = new THREE.Vector3();
@@ -346,6 +358,9 @@ export class Player {
   /** Zustand für Nebenanimationen (Glut, Sterne, Ladungen) */
   readonly heroGauge = { power: 0, boost: false, charges: 0 };
   private tmpV = new THREE.Vector3();
+
+  /** Koop: meldet Handlungen, damit die Mitspieler sie nachspielen (siehe `replay`) */
+  onAct: ((act: HeroAct, a: number, b: number) => void) | null = null;
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
@@ -772,7 +787,9 @@ export class Player {
     if (superLock) move.set(0, 0, 0);
 
     // ---- Sprint / Ausweichrolle
-    const dashPressed = input.pressed('Space') || input.pressed('ShiftLeft') || input.pressed('ShiftRight');
+    const mimicDash = (input as Partial<MimicControls>).dash;
+    if (mimicDash) move.set(mimicDash[0], 0, mimicDash[1]);
+    const dashPressed = !!mimicDash || input.pressed('Space') || input.pressed('ShiftLeft') || input.pressed('ShiftRight');
     if (dashPressed && this.dashCdT <= 0 && !superLock) {
       if (move.lengthSq() > 0) this.dashDir.copy(move);
       else this.dashDir.copy(this.facing);
@@ -788,6 +805,7 @@ export class Player {
       game.effects.ring(this.pos, this.look?.rim ?? 0x9fe8ff, 0.4, 2.3, 0.35, 0.55, true);
       game.effects.dust(this.pos, 7, 0.6);
       game.punch(2.2);
+      this.onAct?.('dash', perfect ? 1 : 0, Math.atan2(this.dashDir.x, this.dashDir.z));
       if (perfect) game.onPerfectDodge();
       game.relics.onDash(game);
       // laufende Aufladung / Angriff abbrechen (außer Spezialangriffen)
@@ -1222,6 +1240,7 @@ export class Player {
   }
 
   private startQuick(input: Controls, game: Game): void {
+    this.onAct?.('quick', this.comboT > 0 ? this.comboStep + 1 : 0, -this.dualSide);
     // Klingentanz: nichts zu schwingen, die Klingen drehen nur kurz auf
     if (this.has('orbit')) {
       this.swordCd = 0.4;
@@ -1269,6 +1288,7 @@ export class Player {
   }
 
   private startHeavy(game: Game, charge: number): void {
+    this.onAct?.('heavy', charge, 0);
     game.relics.onAttack(game, 'melee', true);
     const def = this.meleeDef;
     const m = def.melee!;
@@ -2024,11 +2044,13 @@ export class Player {
       this.autoT = 0;
       this.spin = 0;
       this.placeRanged(true);
+      this.onAct?.('draw', 0, 0);
       game.audio.bowDraw();
       // Dauerfeuer-Waffen stellen ihren Wachposten sofort auf
       if (r.charge <= 0 && this.has('wache')) game.forgeRanged.plant(game, def);
     }
     if (!this.bowDrawing) return;
+    if (!input.right) this.onAct?.('loose', this.bowCharge, 0);
 
     if (this.has('strahl')) {
       if (input.right) {
@@ -2294,6 +2316,13 @@ export class Player {
     this.group.rotation.y = yaw;
   }
 
+  /** Koop: Abbild ein- oder ausblenden */
+  show(on: boolean): void {
+    this.group.visible = on;
+    for (const c of this.capes) c.group.visible = on;
+    this.trail.visible = this.trail2.visible = on;
+  }
+
   /** Setzt den Spieler sauber für das Hauptmenü bzw. eine neue Runde zurück. */
   resetForMenu(groundY: number): void {
     this.dead = false;
@@ -2322,10 +2351,76 @@ export class Player {
   cancelActions(): void {
     this.cancelMelee();
     if (this.bowDrawing) {
+      this.onAct?.('lower', 0, 0);
       this.bowDrawing = false;
       this.placeRanged(false);
     }
     this.bowCharge = 0;
+  }
+
+  // ------------------------------------------------------------ Abbild eines Mitspielers
+  /**
+   * Spielt eine Handlung nach, die ein Mitspieler an seinem Rechner getan hat.
+   * Abklingzeiten und Aufladung hat er dort schon erfüllt, hier zählt nur das Bild.
+   */
+  replay(act: HeroAct, a: number, b: number, input: MimicControls, game: Game): void {
+    switch (act) {
+      case 'quick':
+        this.atk = null;
+        this.swordCharging = false;
+        this.swordCharge = 0;
+        this.comboStep = a - 1;
+        this.comboT = 1;
+        this.dualSide = -b;
+        this.startQuick(input, game);
+        break;
+      case 'heavy':
+        this.atk = null;
+        this.swordCharging = false;
+        this.swordCharge = 0;
+        this.startHeavy(game, a);
+        break;
+      case 'draw':
+        this.atk = null;
+        input.rightPressed = input.right = true;
+        break;
+      case 'loose':
+        this.bowCharge = a;
+        input.right = false;
+        break;
+      case 'lower':
+        input.right = false;
+        this.cancelActions();
+        break;
+      case 'dash':
+        this.dashCdT = 0;
+        input.dash = [Math.sin(b), Math.cos(b)];
+        break;
+    }
+  }
+
+  /** Aufladung und Bogenspannung des Mitspielers übernehmen */
+  mimic(charge: number, draw: number): void {
+    if (charge > 0 && !this.swordCharging) {
+      this.swordCharging = true;
+      this.atk = null;
+    }
+    if (this.swordCharging) this.swordCharge = charge;
+    if (charge <= 0) this.swordCharging = false;
+    if (this.bowDrawing && this.rangedDef.ranged!.charge > 0) this.bowCharge = Math.max(this.bowCharge, draw);
+  }
+
+  /** Waffen des Mitspielers samt gewähltem Paar */
+  arm(inventory: string[], melee: number, ranged: number): void {
+    const before = `${this.inventory[this.meleeIdx]}|${this.inventory[this.rangedIdx]}`;
+    this.inventory = inventory;
+    this.meleeIdx = melee;
+    this.rangedIdx = ranged;
+    if (before === `${inventory[melee]}|${inventory[ranged]}`) return;
+    this.cancelActions();
+    this.equipMeleeModel();
+    this.equipRangedModel();
+    this.equipPop = 1;
   }
 
   /** Läuft gerade ein Spezialangriff der Nahkampfwaffe? */
@@ -2334,21 +2429,26 @@ export class Player {
   }
 
   // ---- Schaden / Heilung / XP
-  takeDamage(amount: number, game: Game, attacker?: Enemy): void {
-    if (this.dead || this.invuln > 0 || this.dashT > 0 || this.god) return;
+  /** Liefert, ob der Treffer saß. `push` schleudert dabei fort. */
+  takeDamage(amount: number, game: Game, attacker?: Enemy, push?: [number, number]): boolean {
+    if (this.dead || this.invuln > 0 || this.dashT > 0 || this.god) return false;
     let dmg = Math.max(1, amount * (1 - this.stats.damageReduction));
     dmg = game.hero.absorb(dmg);
     if (dmg <= 0) {
       this.invuln = 0.45;
-      return;
+      return false;
     }
     // Relikte dürfen abfangen (Eisschild, Phönix): 0 = Treffer verpufft
     dmg = game.relics.beforePlayerDamage(dmg, game);
-    if (dmg <= 0) return;
+    if (dmg <= 0) return false;
     this.hp -= dmg;
     this.invuln = 0.7;
     this.hurtFlash = 0.18;
     game.onPlayerHurt(dmg, attacker);
+    if (push) {
+      this.vel.x += push[0];
+      this.vel.z += push[1];
+    }
     // im Tutorial stirbt niemand
     if (game.tutorial) this.hp = Math.max(1, this.hp);
     if (this.hp <= 0) {
@@ -2357,6 +2457,7 @@ export class Player {
       this.cancelActions();
       game.onPlayerDeath();
     }
+    return true;
   }
 
   /** Dauerschaden der Umgebung (Lava, Gift, Frost): keine Schonfrist, der Sprint trägt hindurch. */
@@ -2377,6 +2478,36 @@ export class Player {
     }
   }
 
+  /** Um eine Stufe steigen */
+  private rise(): void {
+    this.level++;
+    this.xpNext = Math.round(18 + this.level * 14 + Math.pow(this.level, 1.55) * 2.5);
+  }
+
+  /** Koop: später dazugekommen und gleich auf der Stufe der anderen; die letzten Karten wählt man selbst */
+  catchUp(level: number, reward: (level: number) => void): void {
+    while (this.level < level) {
+      this.rise();
+      if (this.level <= level - 3) reward(this.level);
+      else this.pendingLevels++;
+    }
+  }
+
+  /** Wieder aufstehen (Koop) */
+  revive(ratio: number): void {
+    this.dead = false;
+    this.hp = Math.max(1, this.stats.maxHp * ratio);
+    this.invuln = 2.5;
+    this.dashCdT = 0;
+    this.vel.set(0, 0, 0);
+    this.rig.rotation.x = 0;
+    this.rig.position.y = 0;
+    this.hurtFlash = 0;
+    this.bodyMat.emissive.setRGB(0, 0, 0);
+    this.cape.flash(0);
+    this.look?.flash(0);
+  }
+
   heal(amount: number): void {
     if (this.dead || amount <= 0) return;
     this.hp = Math.min(this.stats.maxHp, this.hp + amount);
@@ -2386,8 +2517,7 @@ export class Player {
     this.xp += raw * this.stats.xpGain;
     while (this.xp >= this.xpNext) {
       this.xp -= this.xpNext;
-      this.level++;
-      this.xpNext = Math.round(18 + this.level * 14 + Math.pow(this.level, 1.55) * 2.5);
+      this.rise();
       this.pendingLevels++;
     }
   }

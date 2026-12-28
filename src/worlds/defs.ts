@@ -85,6 +85,8 @@ export const WORLDS: WorldDef[] = [
 
 const KEY = 'klingensturm.world';
 const ARRIVE = 'klingensturm.arrived';
+/** zu Gast in der Welt eines Mitspielers – gilt nur für diese Sitzung */
+const VISIT = 'klingensturm.visit';
 
 export function worldDef(id: WorldId): WorldDef {
   return WORLDS.find((w) => w.id === id) ?? WORLDS[0];
@@ -101,12 +103,26 @@ export function currentWorld(): WorldId {
   if (current) return current;
   let id = '';
   try {
-    id = window.localStorage.getItem(KEY) ?? '';
+    id = window.sessionStorage.getItem(VISIT) ?? window.localStorage.getItem(KEY) ?? '';
   } catch {
     /* ohne Speicher bleibt es bei der Heide */
   }
   current = isWorldId(id) ? id : 'zwielicht';
   return current;
+}
+
+/**
+ * Beim nächsten Laden in dieser Welt erscheinen, ohne die eigene Wahl zu
+ * ändern (Koop). `null` = Besuch beendet. Liefert, ob das Merken klappt.
+ */
+export function visitWorld(id: WorldId | null): boolean {
+  try {
+    if (id) window.sessionStorage.setItem(VISIT, id);
+    else window.sessionStorage.removeItem(VISIT);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Wahl speichern und in die neue Welt neu laden. */
@@ -116,6 +132,7 @@ export function travelTo(id: WorldId): boolean {
   } catch {
     return false;
   }
+  visitWorld(null);
   try {
     window.sessionStorage.setItem(ARRIVE, '1');
   } catch {

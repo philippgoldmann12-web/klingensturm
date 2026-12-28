@@ -10,7 +10,7 @@ import { BOSSES } from './defs';
 import { AFFIXES, ELITE_TYPES, Elites, warmupElites, type AffixId } from './elites';
 import { Hazards } from './hazards';
 import { warmupBossModels } from './models';
-import { falling, warmupProps } from './props';
+import { warmupProps } from './props';
 import { makeShield } from './sternwart';
 
 /**
@@ -143,14 +143,34 @@ export class BossDirector {
     }
     e.hpFloor = Math.round(e.maxHp * def.phases[0]);
     const name = bossId === 'demon' ? demonName : def.name;
-    this.live.push({ e, id: bossId, name, next: 0, rage: false, rageT: 3, calmT: 0 });
-    this.show(this.live[this.live.length - 1]);
-    this.showCard(name, bossId);
+    this.track(e, bossId, name);
+    game.coop?.tell('boss', e, bossId, name);
     game.effects.portal(pos, def.stats.color, true);
     game.effects.ring(pos, def.stats.color, 1, 11, 1.1, 0.85, true);
     game.audio.bossSpawn();
     game.shake(0.8);
     return e;
+  }
+
+  /** Ab jetzt gehört ihm die Bühne: Lebensleiste und Titelkarte */
+  track(e: Enemy, id: BossId, name: string): void {
+    this.pending = null;
+    const t: Tracked = { e, id, name, next: 0, rage: false, rageT: 3, calmT: 0 };
+    this.live.push(t);
+    this.show(t);
+    this.showCard(name, id);
+  }
+
+  /** Lebende Bosse (für später dazukommende Mitspieler) */
+  get stage(): readonly { e: Enemy; id: BossId; name: string }[] {
+    return this.live;
+  }
+
+  /** Was Bosse und Elite-Gegner tun, sehen im Koop alle */
+  loud(fn: () => void, at: THREE.Vector3): void {
+    const { coop } = this.game;
+    if (coop) coop.loud(fn, at);
+    else fn();
   }
 
   private show(t: Tracked): void {
@@ -203,9 +223,12 @@ export class BossDirector {
         this.retire(t);
         continue;
       }
-      this.checkPhase(t);
       this.clearView(t.e);
-      if (t.id === 'demon') this.demonRage(t, dt);
+      if (game.puppets) continue;
+      this.loud(() => {
+        this.checkPhase(t);
+        if (t.id === 'demon') this.demonRage(t, dt);
+      }, t.e.pos);
     }
     this.hazards.update(dt, game);
     this.elites.update(dt);
@@ -261,18 +284,19 @@ export class BossDirector {
     }
     if (Math.random() < dt * 14) game.effects.embers(_v.set(e.pos.x, e.pos.y + 2.5, e.pos.z), 0xff6a1a, 2, 1.6, 3);
     t.rageT -= dt;
-    if (t.rageT > 0 || game.player.dead) return;
+    const hero = game.coop ? game.coop.anyone : game.player;
+    if (t.rageT > 0 || hero.dead) return;
     t.rageT = 5.5;
     // Höllenregen: erst auf dich, dann dorthin, wohin du läufst
-    const p = game.player.pos;
-    const v = game.player.vel;
+    const p = hero.pos;
+    const v = hero.vel;
     for (let i = 0; i < 3; i++) {
       const a = Math.random() * TAU;
       const x = i === 0 ? p.x : i === 1 ? p.x + v.x * 0.7 : p.x + Math.cos(a) * 6;
       const z = i === 0 ? p.z : i === 1 ? p.z + v.z * 0.7 : p.z + Math.sin(a) * 6;
       const y = game.world.heightAt(x, z);
       const delay = 1.15 + i * 0.25;
-      this.hazards.add(falling(game.scene, e, 'boulder', x, y, z, delay, { height: 24, scale: 0.8, spin: 5 }));
+      this.hazards.fall({ owner: e, kind: 'boulder', x, y, z, dur: delay, height: 24, scale: 0.8, spin: 5 });
       this.hazards.circle({
         owner: e,
         x,
@@ -350,7 +374,9 @@ export class BossDirector {
   }
 
   onPlayerHurt(attacker: Enemy | undefined): void {
-    this.elites.onPlayerHurt(attacker);
+    if (!attacker) return;
+    if (this.game.puppets) this.game.coop!.ask('bled', attacker);
+    else this.loud(() => this.elites.onPlayerHurt(attacker), attacker.pos);
   }
 
   threatens(px: number, pz: number): boolean {

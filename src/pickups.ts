@@ -20,6 +20,8 @@ interface Loot {
 }
 
 const MAX_LOOT = 90;
+/** Ab hier gilt etwas als fern (nur Koop) */
+const FAR = 15;
 
 interface Orb {
   active: boolean;
@@ -153,6 +155,7 @@ export class PickupManager {
           }
         }
         if (l.age > 0.35 && !player.dead && dist < magnet) l.attract = true;
+        else if (this.fetch && l.age > 1 && dist > FAR) l.attract = true;
       }
       l.group.position.copy(l.pos);
       l.body.rotation.y += dt * 2.2;
@@ -220,6 +223,9 @@ export class PickupManager {
     for (let i = 0; i < n; i++) this.spawnOrb(pos, 'xp', each);
   }
 
+  /** Koop: was fern vom eigenen Helden fällt, kommt von selbst (dort kämpft ein Mitspieler) */
+  fetch = false;
+
   update(dt: number, game: Game): void {
     this.updateLoot(dt, game);
     const player = game.player;
@@ -269,6 +275,9 @@ export class PickupManager {
           o.pos.y += (ground + Math.sin(o.age * 3 + o.phase) * 0.14 - o.pos.y) * Math.min(1, dt * 8);
         }
         if (o.age > 0.25 && dist < magnet * (o.kind === 'heal' ? 0.55 : 1)) {
+          o.attract = true;
+        } else if (this.fetch && o.age > 0.9 && dist > FAR) {
+          // kommt aus der Ferne, aber nicht schneller als aus der Nähe
           o.attract = true;
         }
       } else {

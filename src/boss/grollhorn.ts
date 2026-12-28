@@ -1,9 +1,12 @@
 import * as THREE from 'three';
 import type { Game } from '../game';
 import { clamp, damp, TAU } from '../math';
+import type { Player } from '../player';
 import type { Collider } from '../world';
 import { bossBehaviour, choose, ease, recover, turnTo, wait, yawTo, approach, type Brain, type Script } from './common';
-import { falling, makeProp } from './props';
+import { makeProp } from './props';
+import type { Enemy } from '../enemies';
+import { EnemyRef } from '../net/codec';
 import * as sfx from './sfx';
 
 /**
@@ -28,6 +31,7 @@ interface Pillar {
   /** 0 = im Boden, 1 = steht */
   grow: number;
   delay: number;
+  slot: number;
 }
 
 interface Arena {
@@ -41,13 +45,32 @@ function arena(b: Brain): Arena {
   return b.e.mem.arena as Arena;
 }
 
+export function addPillar(game: Game, e: Enemy, x: number, z: number, yaw: number, slot: number, delay: number): void {
+  const y = game.world.heightAt(x, z);
+  const mesh = makeProp('monolith');
+  mesh.position.set(x, y - 5.2, z);
+  mesh.rotation.y = yaw;
+  game.scene.add(mesh);
+  const p: Pillar = { x, z, mesh, collider: null, grow: 0, delay, slot };
+  p.collider = game.world.addObstacle(x, z, PILLAR_R, y - 1, y + 4.6);
+  (e.mem.arena as Arena).pillars.push(p);
+  game.coop?.tell('pillar', new EnemyRef(e.id), x, z, yaw, slot, delay);
+}
+
+/** Koop-Gast: der Gastgeber meldet einen zerborstenen Stein */
+export function dropPillar(game: Game, e: Enemy, slot: number, dirX: number, dirZ: number): void {
+  const a = e.mem.arena as Arena;
+  const p = a.pillars.find((q) => q.slot === slot);
+  if (p) breakPillar(game, e, p, dirX, dirZ);
+}
+
 /** Monolithen im Kreis wachsen lassen; zerstörte Plätze werden neu besetzt */
 function raisePillars(b: Brain): void {
   const a = arena(b);
   const { game } = b;
   let delay = 0;
   for (let i = 0; i < 6; i++) {
-    if (a.pillars.some((p) => p.collider && (p as Pillar & { slot?: number }).slot === i)) continue;
+    if (a.pillars.some((p) => p.collider && p.slot === i)) continue;
     const ang = (i / 6) * TAU + 0.4;
     for (const r of [a.radius, a.radius - 1.8, a.radius + 2]) {
       const x = a.x + Math.sin(ang) * r;
@@ -56,14 +79,7 @@ function raisePillars(b: Brain): void {
       // nicht unter dem Spieler oder dem Boss herauswachsen
       if (Math.hypot(x - game.player.pos.x, z - game.player.pos.z) < PILLAR_R + 1.2) continue;
       if (Math.hypot(x - b.e.pos.x, z - b.e.pos.z) < PILLAR_R + b.e.radius + 0.4) continue;
-      const y = game.world.heightAt(x, z);
-      const mesh = makeProp('monolith');
-      mesh.position.set(x, y - 5.2, z);
-      mesh.rotation.y = ang;
-      game.scene.add(mesh);
-      const p: Pillar & { slot?: number } = { x, z, mesh, collider: null, grow: 0, delay, slot: i };
-      p.collider = game.world.addObstacle(x, z, PILLAR_R, y - 1, y + 4.6);
-      a.pillars.push(p);
+      addPillar(game, b.e, x, z, ang, i, delay);
       delay += 0.16;
       break;
     }
@@ -80,9 +96,14 @@ function growPillars(b: Brain): void {
     }
     if (p.grow === 0) {
       _v.set(p.x, game.world.heightAt(p.x, p.z), p.z);
-      game.effects.explosion(_v, 1.8, COLOR, 'earth');
-      game.audio.thud(0.9);
-      game.shake(0.25);
+      const pop = () => {
+        game.effects.explosion(_v, 1.8, COLOR, 'earth');
+        game.audio.thud(0.9);
+        game.shake(0.25);
+      };
+      // im Koop wachsen sie bei jedem selbst
+      if (game.coop) game.coop.quiet(pop, _v);
+      else pop();
     }
     p.grow = Math.min(1, p.grow + b.worldDt * 2.6);
     const y = game.world.heightAt(p.x, p.z);
@@ -91,7 +112,9 @@ function growPillars(b: Brain): void {
   }
 }
 
-function breakPillar(game: Game, a: Arena, p: Pillar, dirX: number, dirZ: number): void {
+function breakPillar(game: Game, e: Enemy, p: Pillar, dirX: number, dirZ: number): void {
+  const a = e.mem.arena as Arena;
+  game.coop?.tell('crumble', new EnemyRef(e.id), p.slot, dirX, dirZ);
   const y = game.world.heightAt(p.x, p.z);
   if (p.collider) game.world.removeObstacle(p.collider);
   p.collider = null;
@@ -113,13 +136,6 @@ function removeArena(b: Brain): void {
     b.game.effects.dust(p.mesh.position.set(p.x, b.game.world.heightAt(p.x, p.z), p.z), 10, 1.2, 0x8a7a68, 1.5, 0.55);
   }
   a.pillars.length = 0;
-}
-
-/** Spieler und Umstehende wegschleudern */
-function shove(b: Brain, dirX: number, dirZ: number): void {
-  const p = b.game.player;
-  p.vel.x += dirX * 30;
-  p.vel.z += dirZ * 30;
 }
 
 function trample(b: Brain, dirX: number, dirZ: number): void {
@@ -146,7 +162,7 @@ function* dash(b: Brain, yaw: number): Generator<void, string, void> {
   const dirX = Math.sin(yaw);
   const dirZ = Math.cos(yaw);
   let travelled = 0;
-  let hit = false;
+  const hit = new Set<Player>();
   let fxT = 0;
   let result = 'none';
   e.noPush = true;
@@ -163,17 +179,13 @@ function* dash(b: Brain, yaw: number): Generator<void, string, void> {
         // nur Steine vor ihm, so breit wie die angesagte Bahn
         const pillar = a.pillars.find((p) => p.grow > 0.5 && (p.x - e.pos.x) * dirX + (p.z - e.pos.z) * dirZ > 0 && Math.hypot(p.x - e.pos.x, p.z - e.pos.z) < PILLAR_R + e.radius * 0.8 + 0.5);
         if (pillar) {
-          breakPillar(game, a, pillar, dirX, dirZ);
+          breakPillar(game, e, pillar, dirX, dirZ);
           result = 'pillar';
           return result;
         }
-        if (!hit && Math.hypot(game.player.pos.x - e.pos.x, game.player.pos.z - e.pos.z) < e.radius * 0.85 + 0.45) {
-          const before = game.player.hp;
-          game.player.takeDamage(e.damage * 1.4, game, e);
-          if (game.player.hp < before) {
-            hit = true;
-            shove(b, dirX, dirZ);
-          }
+        for (const h of game.heroes) {
+          if (hit.has(h) || Math.hypot(h.pos.x - e.pos.x, h.pos.z - e.pos.z) >= e.radius * 0.85 + 0.45) continue;
+          if (h.takeDamage(e.damage * 1.4, game, e, [dirX * 30, dirZ * 30])) hit.add(h);
         }
         // Felsen, Bäume, Ruinen und der Kartenrand halten ihn auch auf
         if (travelled > 3 && !game.world.isFree(e.pos.x + dirX * e.radius * 0.8, e.pos.z + dirZ * e.radius * 0.8, 0.25)) {
@@ -252,6 +264,7 @@ function* charge(b: Brain): Script {
       delay: aim,
       color: COLOR,
       aim: () => (locked ? null : { x: e.pos.x, z: e.pos.z, yaw }),
+      aimFor: aim - lock,
     });
     b.pose = 'paw';
     let dust = 0;
@@ -306,7 +319,7 @@ function* sweep(b: Brain): Script {
     delay: dur,
     color: COLOR,
     damage: e.damage * 1.1,
-    onHit: () => shove(b, Math.sin(yaw) * 0.7, Math.cos(yaw) * 0.7),
+    push: [Math.sin(yaw) * 21, Math.cos(yaw) * 21],
   });
   game.audio.warn();
   b.pose = 'gore';
@@ -359,7 +372,7 @@ function* rocks(b: Brain): Script {
     const z = p.z + Math.cos(a) * r;
     const delay = 1.15;
     const y = game.world.heightAt(x, z);
-    hz.add(falling(game.scene, e, 'boulder', x, y + 0.6, z, delay, { height: 18, spin: 4, scale: 1.25 }));
+    hz.fall({ owner: e, kind: 'boulder', x, y: y + 0.6, z, dur: delay, height: 18, spin: 4, scale: 1.25 });
     hz.circle({
       owner: e,
       x,
@@ -466,7 +479,7 @@ const grollhorn = bossBehaviour({
     a.x = (e.pos.x + game.player.pos.x) / 2;
     a.z = (e.pos.z + game.player.pos.z) / 2;
     // alte Steine weit weg räumen, damit der Kreis mitwandert
-    for (const p of [...a.pillars]) if (Math.hypot(p.x - a.x, p.z - a.z) > a.radius + 3) breakPillar(game, a, p, 0, 0);
+    for (const p of [...a.pillars]) if (Math.hypot(p.x - a.x, p.z - a.z) > a.radius + 3) breakPillar(game, e, p, 0, 0);
     raisePillars(b);
     yield* wait(b, 1.6, (k) => {
       b.k = k;
@@ -490,7 +503,7 @@ const grollhorn = bossBehaviour({
       const a = arena(b);
       a.x = (e.pos.x + b.px) / 2;
       a.z = (e.pos.z + b.pz) / 2;
-      for (const p of [...a.pillars]) breakPillar(b.game, a, p, 0, 0);
+      for (const p of [...a.pillars]) breakPillar(b.game, e, p, 0, 0);
       raisePillars(b);
     }
     if (pick === 'sweep') yield* sweep(b);

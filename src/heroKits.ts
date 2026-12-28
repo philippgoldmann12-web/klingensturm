@@ -47,6 +47,8 @@ export abstract class HeroKit {
   }
   onHit(_e: Enemy, _crit: boolean, _source: DamageSource): void {}
   onKill(_e: Enemy): void {}
+  /** Abbild eines Mitspielers: seinen gemeldeten Stand übernehmen */
+  mirror(_g: { power: number; boost: boolean; charges: number }): void {}
 
   protected get p() {
     return this.game.player;
@@ -207,6 +209,10 @@ class ShadowKit extends HeroKit {
 
   override onDashRefund(): void {
     this.charges = Math.min(CHARGES, this.charges + 1);
+  }
+
+  override mirror(g: { charges: number }): void {
+    this.charges = g.charges;
   }
 
   override damageMult(e: Enemy): number {
@@ -455,6 +461,13 @@ class ColossusKit extends HeroKit {
     game.shake(0.6 + h * 0.5);
     game.screenFlash(0xffa040, 0.15 + h * 0.3);
     game.punch(-2 - h * 4);
+  }
+
+  override mirror(g: { power: number; boost: boolean }): void {
+    if (g.boost && this.melt <= 0) this.meltdown();
+    else if (!g.boost) this.melt = 0;
+    this.heat = g.power * 100;
+    this.idle = 0;
   }
 
   override onDash(_perfect: boolean): void {
@@ -714,6 +727,11 @@ class SeerKit extends HeroKit {
     this.rechargeT = 0;
     this.shield = -1;
     this.sinceHurt = 99;
+  }
+
+  override mirror(g: { power: number; charges: number }): void {
+    this.charges = Math.max(1, g.charges);
+    this.shield = g.power * this.shieldMax;
   }
 
   private clearStars(): void {

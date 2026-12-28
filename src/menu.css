@@ -12,8 +12,37 @@
   width: min(100%, 600px);
 }
 
-.menu-actions > #btn-play {
+.menu-start {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 8px;
+}
+
+.menu-actions .menu-start > .btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
   width: 100%;
+  min-width: 0;
+  margin: 0;
+}
+
+.menu-actions .menu-start > #btn-coop small {
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  color: #bfe2ff;
+}
+
+.menu-actions .menu-start > #btn-coop {
+  padding-left: 10px;
+  padding-right: 10px;
+  letter-spacing: 0.12em;
+  color: #eaf6ff;
+  background: linear-gradient(180deg, #3f7fae, #24557f 55%, #173a5c);
+  border-color: rgba(170, 220, 255, 0.6);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
 }
 
 .menu-tiles {

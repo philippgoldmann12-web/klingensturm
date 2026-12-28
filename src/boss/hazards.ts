@@ -4,6 +4,7 @@ import type { Game } from '../game';
 import { clamp, TAU } from '../math';
 import { GROUND_GLSL, groundUniform } from '../vfx/ground';
 import { liesBelow, WARN_GLSL } from '../vfx/warn';
+import { falling, type PropKind } from './props';
 
 /**
  * Gefahrenzonen der Bosse und Elite-Gegner: Kreise, Ringe, Sektoren, Bahnen,
@@ -207,6 +208,8 @@ export interface ZoneSpec {
   color: number;
   damage?: number;
   owner?: Enemy | null;
+  /** schleudert den Getroffenen fort */
+  push?: [number, number];
   onHit?: (game: Game) => void;
   onImpact?: (game: Game) => void;
 }
@@ -242,8 +245,30 @@ export interface WaveSpec {
   /** Öffnungen (Winkel wie yaw) und ihre halbe Breite */
   gaps?: number[];
   gapHalf?: number;
-  onHit?: (game: Game) => void;
 }
+
+/** Sog zu einem Gegner hin (Totenmesse des Glöckners) */
+export interface PullSpec {
+  owner: Enemy;
+  color: number;
+  dur: number;
+}
+
+export interface FallSpec {
+  owner: Enemy | null;
+  kind: PropKind;
+  x: number;
+  y: number;
+  z: number;
+  dur: number;
+  height?: number;
+  scale?: number;
+  spin?: number;
+  stay?: number;
+}
+
+/** Alles, was sich mit reinen Daten beschreiben lässt – so kommt es auch beim Koop-Gast an */
+export type HazardOp = 'circle' | 'line' | 'wave' | 'beam' | 'pool' | 'fall' | 'pull';
 
 export interface BeamSpec {
   owner: Enemy | null;
@@ -276,6 +301,9 @@ export class Hazards {
   private cylGeo: THREE.CylinderGeometry;
   private planeGeo = new THREE.PlaneGeometry(1, 1, 96, 4);
   private time = 0;
+  /** Koop: hört mit, was der Gastgeber anlegt */
+  tap: ((op: HazardOp, spec: object) => void) | null = null;
+  tapClear: ((e: Enemy) => void) | null = null;
 
   constructor(private scene: THREE.Scene) {
     this.cylGeo = new THREE.CylinderGeometry(1, 1, 1, 128, 4, true);
@@ -382,17 +410,23 @@ export class Hazards {
     v.mesh.visible = false;
   }
 
-  private hurt(game: Game, damage: number, owner: Enemy | null | undefined): boolean {
+  /** Was beim Einschlag geschieht, sollen im Koop alle sehen und hören */
+  private loud(game: Game, fn: ((game: Game) => void) | undefined, x: number, z: number): void {
+    if (!fn) return;
+    if (game.coop) game.coop.loud(() => fn(game), _at.set(x, 0, z));
+    else fn(game);
+  }
+
+  private hurt(game: Game, damage: number, owner: Enemy | null | undefined, push?: [number, number]): boolean {
     const p = game.player;
     if (p.dead) return false;
-    const before = p.hp;
-    p.takeDamage(damage, game, owner ?? undefined);
-    return p.hp < before;
+    return p.takeDamage(damage, game, owner ?? undefined, push);
   }
 
   // ------------------------------------------------------------ Flächen
   /** Kreis, Donut oder Sektor, der nach `delay` einschlägt */
   circle(s: CircleSpec): Hazard {
+    this.tap?.('circle', s);
     const zone = this.takeZone(s.color);
     const inner = s.inner ?? 0;
     const half = s.half ?? Math.PI;
@@ -434,8 +468,8 @@ export class Hazards {
             done = true;
             t = 0;
             zone.u.uFlash.value = 1;
-            s.onImpact?.(game);
-            if (s.damage && inside(game.player.pos.x, game.player.pos.z) && this.hurt(game, s.damage, s.owner)) s.onHit?.(game);
+            this.loud(game, s.onImpact, x, z);
+            if (s.damage && inside(game.player.pos.x, game.player.pos.z) && this.hurt(game, s.damage, s.owner, s.push)) s.onHit?.(game);
           }
           return true;
         }
@@ -452,7 +486,8 @@ export class Hazards {
   }
 
   /** Gerade Bahn ab (x, z) in Richtung yaw. `aim` darf sie bis zum Einrasten nachführen. */
-  line(s: LineSpec & { aim?: () => { x: number; z: number; yaw: number } | null }): Hazard {
+  line(s: LineSpec & { aim?: () => { x: number; z: number; yaw: number } | null; /** hängt so viele Sekunden am Besitzer */ aimFor?: number }): Hazard {
+    this.tap?.('line', s);
     const zone = this.takeZone(s.color);
     zone.u.uMode.value = 1;
     zone.u.uWidth.value = s.width;
@@ -478,7 +513,7 @@ export class Hazards {
       update: (dt, game) => {
         t += dt;
         if (!done) {
-          const a = s.aim?.();
+          const a = s.aim?.() ?? null;
           if (a) {
             x = a.x;
             z = a.z;
@@ -492,8 +527,8 @@ export class Hazards {
             done = true;
             t = 0;
             zone.u.uFlash.value = 1;
-            s.onImpact?.(game);
-            if (s.damage && inside(game.player.pos.x, game.player.pos.z) && this.hurt(game, s.damage, s.owner)) s.onHit?.(game);
+            this.loud(game, s.onImpact, x, z);
+            if (s.damage && inside(game.player.pos.x, game.player.pos.z) && this.hurt(game, s.damage, s.owner, s.push)) s.onHit?.(game);
           }
           return true;
         }
@@ -512,6 +547,7 @@ export class Hazards {
   // ------------------------------------------------------------ Wellen
   /** Ring, der sich ausbreitet. Hindurchsprinten oder durch eine Lücke gehen. */
   wave(s: WaveSpec): Hazard {
+    this.tap?.('wave', s);
     const zone = this.takeZone(s.color);
     const wall = this.takeWall(s.color, 0);
     const gaps = s.gaps ?? [];
@@ -546,10 +582,7 @@ export class Hazards {
         wall.u.uAlpha.value = alpha;
         // nur die Wellenfront trifft – wer sie mit einem Sprint durchbricht, ist durch
         if (!hit && d < r + PR * 0.6 && d > r - 0.6 && !open(Math.atan2(p.x - s.x, p.z - s.z))) {
-          if (this.hurt(game, s.damage, s.owner)) {
-            hit = true;
-            s.onHit?.(game);
-          }
+          if (this.hurt(game, s.damage, s.owner)) hit = true;
         }
         return r < s.to;
       },
@@ -569,6 +602,7 @@ export class Hazards {
   // ------------------------------------------------------------ Strahlen
   /** Lichtbahn, die um einen Mittelpunkt kreist */
   beam(s: BeamSpec): Hazard {
+    this.tap?.('beam', s);
     const zone = this.takeZone(s.color);
     const wall = this.takeWall(s.color, 1);
     const len = s.length - s.inner;
@@ -601,7 +635,7 @@ export class Hazards {
             reversed = true;
             pause = 0.85;
             dir = -1;
-            s.onReverse?.(game);
+            this.loud(game, s.onReverse, s.center.x, s.center.z);
           }
           if (pause > 0) pause -= dt;
           else angle += s.omega * dir * clamp(live / 0.7, 0.15, 1) * dt;
@@ -640,6 +674,7 @@ export class Hazards {
   // ------------------------------------------------------------ Brandlachen
   /** Liegt eine Weile und schadet, wer darin steht (kurze Vorwarnung) */
   pool(s: { x: number; z: number; r: number; life: number; damage: number; color: number; owner: Enemy | null }): Hazard {
+    this.tap?.('pool', s);
     const zone = this.takeZone(s.color);
     zone.u.uMode.value = 0;
     zone.u.uR1.value = s.r;
@@ -670,12 +705,53 @@ export class Hazards {
     return hz;
   }
 
-  // ------------------------------------------------------------ Verwaltung
-  /** Eigene Gefahr oder Requisite mitlaufen lassen */
-  add(h: Hazard): Hazard {
+  // ------------------------------------------------------------ Requisiten und Sog
+  /** Etwas stürzt vom Himmel (nur Optik, der Schaden kommt aus der Fläche darunter) */
+  fall(s: FallSpec): Hazard {
+    this.tap?.('fall', s);
+    const h = falling(this.scene, s.owner, s.kind, s.x, s.y, s.z, s.dur, s);
     this.list.push(h);
     return h;
   }
+
+  /** Zieht den Helden zum Gegner und lässt Funken hineinströmen */
+  pull(s: PullSpec): Hazard {
+    this.tap?.('pull', s);
+    const e = s.owner;
+    let t = 0;
+    let fx = 0;
+    const hz: Hazard = {
+      owner: e,
+      update: (dt, g) => {
+        t += dt;
+        const p = g.player;
+        const dx = e.pos.x - p.pos.x;
+        const dz = e.pos.z - p.pos.z;
+        const d = Math.hypot(dx, dz);
+        if (d > 2.6 && d < 30 && !p.dead) {
+          const k = 3.6 * clamp(t / 0.5, 0, 1) * dt;
+          p.pos.x += (dx / d) * k;
+          p.pos.z += (dz / d) * k;
+        }
+        fx -= dt;
+        if (fx <= 0) {
+          fx = 0.06;
+          const a = Math.random() * TAU;
+          const r = 7 + Math.random() * 7;
+          const x = e.pos.x + Math.sin(a) * r;
+          const z = e.pos.z + Math.cos(a) * r;
+          g.effects.emit({ x, y: g.world.heightAt(x, z) + 0.4 + Math.random() * 1.4, z, vx: -Math.sin(a) * r * 1.5, vz: -Math.cos(a) * r * 1.5, vy: 0.4, life: 0.55, size: 0.16, color: s.color, boost: 2.4 });
+        }
+        return t < s.dur;
+      },
+      threatens: () => false,
+      free: () => {},
+    };
+    this.list.push(hz);
+    return hz;
+  }
+
+  // ------------------------------------------------------------ Verwaltung
 
   update(dt: number, game: Game): void {
     this.time = (this.time + dt) % (TAU * 100);
@@ -700,6 +776,8 @@ export class Hazards {
 
   /** Alles von diesem Gegner abbrechen (er ist gefallen oder wechselt die Phase) */
   clearOwner(e: Enemy): void {
+    // den Tod selbst bekommt jeder mit, abgebrochene Angriffe nicht
+    if (!e.dead) this.tapClear?.(e);
     for (let i = this.list.length - 1; i >= 0; i--) {
       if (this.list[i].owner !== e) continue;
       this.list[i].free();
@@ -718,3 +796,4 @@ export class Hazards {
 }
 
 const _v = new THREE.Vector3();
+const _at = new THREE.Vector3();

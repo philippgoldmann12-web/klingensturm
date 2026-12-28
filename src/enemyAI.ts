@@ -48,6 +48,8 @@ export interface Behaviour {
   think?(e: Enemy, dt: number, game: Game, c: AICtx): Steer | void;
   /** true = eigene Animation erledigt */
   animate?(e: Enemy, dt: number, dist: number): boolean;
+  /** Beiwerk zeichnen (Laser, Kette, Erdhügel …), ohne zu denken – so steht es auch bei Koop-Gästen */
+  show?(e: Enemy, dt: number, game: Game): void;
   onDeath?(e: Enemy, game: Game): void;
   /** nach jedem Treffer (Gegner lebt noch) */
   onHit?(e: Enemy, game: Game, dmg: number): void;
@@ -151,7 +153,9 @@ function tickBoom(e: Enemy, game: Game, byDeath: boolean): void {
   game.audio.explosion(0.95);
   const pd = Math.hypot(game.player.pos.x - p.x, game.player.pos.z - p.z);
   game.shake(clamp(0.7 - pd * 0.03, 0.15, 0.7));
-  if (pd < TICK_R + 0.3) game.player.takeDamage(e.damage * (byDeath ? 0.55 : 1), game, e);
+  for (const h of game.heroes) {
+    if (Math.hypot(h.pos.x - p.x, h.pos.z - p.z) < TICK_R + 0.3) h.takeDamage(e.damage * (byDeath ? 0.55 : 1), game, e);
+  }
   // wer selbst zündet, lässt den Boden brennen
   if (!byDeath) game.bosses.hazards.pool({ x: p.x, z: p.z, r: 2.4, life: 3.5, damage: e.damage * 0.3, color: 0xff7a1a, owner: null });
   // Kettenreaktion: trifft alle anderen Gegner im Umkreis
@@ -293,14 +297,7 @@ const mimic: Behaviour = {
   },
   think(e, dt, game, c) {
     if (e.dormant) {
-      const g = e.mem.decoy as THREE.Group;
-      g.position.set(e.pos.x, e.pos.y + 0.75, e.pos.z);
-      for (const ch of g.children) {
-        const ph = ch.userData.phase as number;
-        ch.position.y = Math.sin(e.time * 3 + ph) * 0.14;
-        ch.rotation.y += dt * 2.6;
-        ch.rotation.x = Math.sin(e.time * 2 + ph) * 0.4;
-      }
+      mimic.show!(e, dt, game);
       // die Gier verrät ihn: wer zu nah kommt, wird gebissen
       if (c.dist < 3.3) wakeMimic(e, game);
       return STOP();
@@ -352,6 +349,18 @@ const mimic: Behaviour = {
     if (cm) cm.emissiveIntensity = 1.4 + Math.sin(t * 6) * 0.5;
     return true;
   },
+  show(e, dt) {
+    const g = e.mem.decoy as THREE.Group;
+    g.visible = e.dormant && !e.dead;
+    if (!g.visible) return;
+    g.position.set(e.pos.x, e.pos.y + 0.75, e.pos.z);
+    for (const ch of g.children) {
+      const ph = ch.userData.phase as number;
+      ch.position.y = Math.sin(e.time * 3 + ph) * 0.14;
+      ch.rotation.y += dt * 2.6;
+      ch.rotation.x = Math.sin(e.time * 2 + ph) * 0.4;
+    }
+  },
   wake: wakeMimic,
   onDeath(e, game) {
     const p = chest(e, _a, 0.5);
@@ -364,6 +373,40 @@ const mimic: Behaviour = {
 // ========================================================= 3 Lichtschütze
 const SNIPE_AIM = 1.55;
 const SNIPE_LOCK = 0.42;
+
+/** Zeichnet den Strahl vom Auge zum Zielpunkt und liefert sein Ende */
+function snipeBeam(e: Enemy, game: Game, width: number, color: number, alpha: number): THREE.Vector3 {
+  const m = e.mem;
+  const beam = m.beam as THREE.Mesh;
+  const dot = m.dot as THREE.Mesh;
+  const eye = _snipe.set(e.pos.x, e.pos.y + 2.12, e.pos.z);
+  const dir = _c.subVectors(m.aim as THREE.Vector3, eye).normalize();
+  // Sichtlinie in der Ebene prüfen (Säulen blocken)
+  const flat = Math.hypot(dir.x, dir.z) || 1e-4;
+  const hx = dir.x / flat;
+  const hz = dir.z / flat;
+  const reach = sightLength(game, eye.x, eye.z, hx, hz, 46);
+  const L = reach / Math.max(0.2, Math.hypot(dir.x, dir.z));
+  const end = (m.end as THREE.Vector3).copy(eye).addScaledVector(dir, L);
+  const ground = game.world.heightAt(end.x, end.z);
+  if (end.y < ground) {
+    // trifft den Boden früher
+    const k = (eye.y - ground) / Math.max(0.01, eye.y - end.y);
+    end.lerpVectors(eye, end, clamp(k, 0, 1));
+  }
+  beam.position.copy(eye);
+  beam.lookAt(end);
+  beam.scale.set(width, width, eye.distanceTo(end));
+  (beam.material as THREE.MeshBasicMaterial).color.setHex(color);
+  (beam.material as THREE.MeshBasicMaterial).opacity = alpha;
+  beam.visible = true;
+  dot.position.copy(end);
+  dot.scale.setScalar(width * 6 + 0.4);
+  (dot.material as THREE.MeshBasicMaterial).color.setHex(color);
+  dot.visible = true;
+  return end;
+}
+const _snipe = new THREE.Vector3();
 
 const sniper: Behaviour = {
   init(e, scene) {
@@ -397,33 +440,7 @@ const sniper: Behaviour = {
     m.t -= dt;
     m.flashT = Math.max(0, (m.flashT ?? 0) - dt);
 
-    const drawBeam = (width: number, color: number, alpha: number) => {
-      const dir = _c.subVectors(aim, eye).normalize();
-      // Sichtlinie in der Ebene prüfen (Säulen blocken)
-      const flat = Math.hypot(dir.x, dir.z) || 1e-4;
-      const hx = dir.x / flat;
-      const hz = dir.z / flat;
-      const reach = sightLength(game, eye.x, eye.z, hx, hz, 46);
-      const L = reach / Math.max(0.2, Math.hypot(dir.x, dir.z));
-      const end = (m.end as THREE.Vector3).copy(eye).addScaledVector(dir, L);
-      const ground = game.world.heightAt(end.x, end.z);
-      if (end.y < ground) {
-        // trifft den Boden früher
-        const k = (eye.y - ground) / Math.max(0.01, eye.y - end.y);
-        end.lerpVectors(eye, end, clamp(k, 0, 1));
-      }
-      beam.position.copy(eye);
-      beam.lookAt(end);
-      beam.scale.set(width, width, eye.distanceTo(end));
-      (beam.material as THREE.MeshBasicMaterial).color.setHex(color);
-      (beam.material as THREE.MeshBasicMaterial).opacity = alpha;
-      beam.visible = true;
-      dot.position.copy(end);
-      dot.scale.setScalar(width * 6 + 0.4);
-      (dot.material as THREE.MeshBasicMaterial).color.setHex(color);
-      dot.visible = true;
-      return end;
-    };
+    const drawBeam = (width: number, color: number, alpha: number) => snipeBeam(e, game, width, color, alpha);
 
     // Schuss ausklingen lassen
     if (m.phase === 'cool' && m.flashT > 0) {
@@ -486,10 +503,12 @@ const sniper: Behaviour = {
       drawBeam(0.05, 0xfff0f4, blink);
       if (m.t <= 0) {
         const end = drawBeam(0.38, 0xffffff, 1);
-        // getroffen? (Abstand des Spielers zur Strahlstrecke)
-        const [d, along] = segDist(game.player.pos.x, game.player.pos.z, eye.x, eye.z, end.x, end.z);
-        const yAt = lerp(eye.y, end.y, along);
-        if (d < 0.8 && Math.abs(yAt - (game.player.pos.y + 1)) < 1.6) game.player.takeDamage(e.damage, game, e);
+        // getroffen? (Abstand der Helden zur Strahlstrecke)
+        for (const h of game.heroes) {
+          const [d, along] = segDist(h.pos.x, h.pos.z, eye.x, eye.z, end.x, end.z);
+          const yAt = lerp(eye.y, end.y, along);
+          if (d < 0.8 && Math.abs(yAt - (h.pos.y + 1)) < 1.6) h.takeDamage(e.damage, game, e);
+        }
         game.effects.sparks(end, -(end.x - eye.x), 0.6, -(end.z - eye.z), 0xff8a9a, 16, 9, 0.9);
         game.effects.explosion(end, 1.1, 0xff4a5a, 'light');
         game.effects.decals.add('scorch', end.x, end.z, 1.4, { color: 0x1a0508, opacity: 0.6, life: 6 });
@@ -503,6 +522,13 @@ const sniper: Behaviour = {
       }
       return STOP(false, Math.atan2(aim.x - eye.x, aim.z - eye.z));
     }
+  },
+  show(e, _dt, game) {
+    const m = e.mem;
+    if (m.phase === 'aim') snipeBeam(e, game, 0.022, 0xff2a3a, 0.7 + Math.sin(e.time * 30) * 0.05);
+    else if (m.phase === 'lock') snipeBeam(e, game, 0.05, 0xfff0f4, Math.sin(e.time * 70) > 0 ? 1 : 0.55);
+    else if (m.phase === 'cool' && m.flashT > 0) snipeBeam(e, game, 0.05 + (m.flashT / 0.3) * 0.32, 0xffe0e6, m.flashT / 0.3);
+    else (m.beam as THREE.Mesh).visible = (m.dot as THREE.Mesh).visible = false;
   },
   threatens(e, px, pz) {
     const m = e.mem;
@@ -629,6 +655,31 @@ export function warmupKin(): THREE.Object3D {
   return g;
 }
 
+/** Hängt die glühenden Glieder zwischen die beiden Brüder (Enden in _a und _b) */
+function drawChain(e: Enemy, p: Enemy): void {
+  const links = e.mem.links as THREE.InstancedMesh;
+  const a = chainEnds(e, _a);
+  const b = chainEnds(p, _b);
+  const dummy = (e.mem.dummy ??= new THREE.Object3D()) as THREE.Object3D;
+  const len = a.distanceTo(b);
+  const sag = Math.min(0.9, len * 0.08);
+  for (let i = 0; i < CHAIN_LINKS; i++) {
+    const t = (i + 0.5) / CHAIN_LINKS;
+    dummy.position.lerpVectors(a, b, t);
+    dummy.position.y -= Math.sin(t * Math.PI) * sag;
+    _c.lerpVectors(a, b, t + 0.01);
+    _c.y -= Math.sin((t + 0.01) * Math.PI) * sag;
+    dummy.lookAt(_c);
+    dummy.rotateY(Math.PI / 2);
+    dummy.rotateX(i % 2 ? Math.PI / 2 : 0);
+    dummy.updateMatrix();
+    links.setMatrixAt(i, dummy.matrix);
+  }
+  links.instanceMatrix.needsUpdate = true;
+  links.visible = true;
+  (links.material as THREE.MeshStandardMaterial).emissiveIntensity = 2.2 + Math.sin(e.time * 11) * 0.6;
+}
+
 const chain: Behaviour = {
   init(e, scene) {
     if (!chainLinkGeo) chainLinkGeo = new THREE.TorusGeometry(0.11, 0.032, 5, 10);
@@ -669,32 +720,16 @@ const chain: Behaviour = {
       const dl = Math.hypot(dx, dz) || 1;
       // Kette zeichnen + Schaden (nur einer rechnet)
       if (e.mem.leader) {
-        const a = chainEnds(e, _a);
-        const b = chainEnds(p, _b);
-        const dummy = (e.mem.dummy ??= new THREE.Object3D()) as THREE.Object3D;
-        const len = a.distanceTo(b);
-        const sag = Math.min(0.9, len * 0.08);
-        for (let i = 0; i < CHAIN_LINKS; i++) {
-          const t = (i + 0.5) / CHAIN_LINKS;
-          dummy.position.lerpVectors(a, b, t);
-          dummy.position.y -= Math.sin(t * Math.PI) * sag;
-          _c.lerpVectors(a, b, t + 0.01);
-          _c.y -= Math.sin((t + 0.01) * Math.PI) * sag;
-          dummy.lookAt(_c);
-          dummy.rotateY(Math.PI / 2);
-          dummy.rotateX(i % 2 ? Math.PI / 2 : 0);
-          dummy.updateMatrix();
-          links.setMatrixAt(i, dummy.matrix);
-        }
-        links.instanceMatrix.needsUpdate = true;
-        links.visible = true;
-        (links.material as THREE.MeshStandardMaterial).emissiveIntensity = 2.2 + Math.sin(e.time * 11) * 0.6;
+        drawChain(e, p);
+        const a = _a;
+        const b = _b;
         e.mem.cd = Math.max(0, (e.mem.cd ?? 0) - dt);
-        const [d, t] = segDist(c.px, c.pz, a.x, a.z, b.x, b.z);
-        if (d < 0.62 && t > 0.06 && t < 0.94 && e.mem.cd <= 0) {
+        for (const h of e.mem.cd <= 0 ? game.heroes : []) {
+          const [d, t] = segDist(h.pos.x, h.pos.z, a.x, a.z, b.x, b.z);
+          if (d >= 0.62 || t <= 0.06 || t >= 0.94 || h.dead) continue;
           e.mem.cd = 0.55;
-          game.player.takeDamage(e.damage * 0.9, game, e);
-          _d.set(c.px, game.player.pos.y + 1, c.pz);
+          h.takeDamage(e.damage * 0.9, game, e);
+          _d.set(h.pos.x, h.pos.y + 1, h.pos.z);
           game.effects.sparks(_d, 0, 1, 0, 0xff8a3a, 14, 6, 1);
           game.audio.chainHit();
         }
@@ -709,6 +744,11 @@ const chain: Behaviour = {
     }
     if (links.visible) links.visible = false;
     if (p && p.dead && !e.mem.enraged) enrage(e, game);
+  },
+  show(e) {
+    const p = e.partner;
+    if (p && !p.dead && e.mem.leader) drawChain(e, p);
+    else (e.mem.links as THREE.InstancedMesh).visible = false;
   },
   onDeath(e, game) {
     const p = e.partner;
@@ -790,8 +830,7 @@ const worm: Behaviour = {
         game.effects.explosion(e.pos, 2.5, 0xb08a60, 'earth');
         game.audio.erupt();
         game.shake(0.55);
-        const pd = Math.hypot(c.px - e.pos.x, c.pz - e.pos.z);
-        if (pd < 2.6) game.player.takeDamage(e.damage, game, e);
+        for (const h of game.heroes) if (Math.hypot(h.pos.x - e.pos.x, h.pos.z - e.pos.z) < 2.6) h.takeDamage(e.damage, game, e);
         // Gegner in der Nähe fliegen mit hoch
         for (const o of game.enemies.list) {
           if (o === e || o.gone || o.type === 'boss') continue;
@@ -842,6 +881,15 @@ const worm: Behaviour = {
       }
       return STOP();
     }
+  },
+  show(e) {
+    const m = e.mem;
+    const mound = m.mound as THREE.Mesh;
+    mound.visible = m.state === 'under' || m.state === 'warn';
+    if (!mound.visible) return;
+    mound.position.set(e.pos.x, e.pos.y - 0.05, e.pos.z);
+    mound.rotation.y = e.group.rotation.y;
+    mound.scale.y = m.state === 'warn' ? 0.42 + Math.sin(e.time * 40) * 0.12 : 0.38 + Math.sin(e.time * 18) * 0.05;
   },
   threatens(e, px, pz) {
     if (e.mem.state !== 'warn' || e.mem.t < 0.55) return false;
@@ -940,6 +988,61 @@ const drummer: Behaviour = {
 };
 
 // ======================================================== 8 Schlundauge
+/** Der Sog des Schlundauges am eigenen Helden (im Koop bei jedem Mitspieler selbst) */
+export function eyePull(e: Enemy, dt: number, game: Game): void {
+  const pl = game.player;
+  const m = e.mem;
+  if (pl.dead || game.supers.active) return;
+  const eyeP = _eye.set(e.pos.x, e.pos.y + 2.4, e.pos.z);
+  let dx = eyeP.x - pl.pos.x;
+  let dz = eyeP.z - pl.pos.z;
+  const d = Math.hypot(dx, dz) || 1;
+  if (game.coop && d > 24) return;
+  dx /= d;
+  dz /= d;
+  if (d > 1.6) {
+    const pull = 3.8 * clamp(1.25 - d / 24, 0.35, 1) * (pl.dashT > 0 ? 0.25 : 1);
+    pl.pos.x += dx * pull * dt;
+    pl.pos.z += dz * pull * dt;
+    game.world.resolve(pl.pos, 0.45);
+  }
+  m.fxT = (m.fxT ?? 0) - dt;
+  if (m.fxT <= 0) {
+    m.fxT = 0.05;
+    const a = Math.random() * TAU;
+    const r = 2 + Math.random() * 3;
+    _c.set(pl.pos.x + Math.cos(a) * r, pl.pos.y + 0.4 + Math.random() * 1.6, pl.pos.z + Math.sin(a) * r);
+    _d.subVectors(eyeP, _c).normalize();
+    game.effects.sparks(_c, _d.x, _d.y, _d.z, 0xc08aff, 2, 14, 0.15);
+    if (Math.random() < 0.3) game.effects.ring(eyeP, 0x9a5aff, 4.5, 0.4, 0.35, 0.6);
+  }
+}
+
+/** Das Schlundauge frisst Erfahrung, die am Boden liegt */
+export function eyeFeed(e: Enemy, dt: number, game: Game): void {
+  const m = e.mem;
+  const got = game.pickups.drain(_eye.set(e.pos.x, e.pos.y + 2.4, e.pos.z), 11, dt);
+  if (got <= 0) return;
+  m.stolen = (m.stolen ?? 0) + got;
+  m.gulpT = 0.2;
+  e.group.scale.setScalar(1 + Math.min(0.45, m.stolen / 260));
+  if (!m.toldSteal && m.stolen > 4) {
+    m.toldSteal = true;
+    game.ui.spawnDamageText(_b.set(e.pos.x, e.pos.y + e.height + 0.5, e.pos.z), 'FRISST XP!', 'label');
+  }
+}
+
+/** …und gibt sie mit Zinsen zurück */
+export function eyeReturn(e: Enemy, game: Game): void {
+  const stolen = (e.mem.stolen as number) ?? 0;
+  if (stolen <= 0) return;
+  const back = Math.round(stolen * 1.5);
+  game.pickups.spawnXpBurst(_a.set(e.pos.x, e.pos.y + 2, e.pos.z), back, 10);
+  game.ui.spawnDamageText(_b.set(e.pos.x, e.pos.y + 3.4, e.pos.z), `+${back} XP`, 'heal');
+  game.effects.burst(_a, 0xffd36e, 24, 7, { up: 0.5, life: 0.7, size: 0.16 });
+}
+const _eye = new THREE.Vector3();
+
 const eye: Behaviour = {
   init(e) {
     e.mem.vortexCd = 3 + Math.random() * 2;
@@ -949,46 +1052,13 @@ const eye: Behaviour = {
     const m = e.mem;
     e.hoverY = 1.9 + Math.sin(e.time * 1.6) * 0.25;
     const eyeP = _a.set(e.pos.x, e.pos.y + 2.4, e.pos.z);
-    // frisst freie Erfahrungskristalle
-    const got = game.pickups.drain(eyeP, 11, dt);
-    if (got > 0) {
-      m.stolen += got;
-      m.gulpT = 0.2;
-      const s = 1 + Math.min(0.45, m.stolen / 260);
-      e.group.scale.setScalar(s);
-      if (!m.toldSteal && m.stolen > 4) {
-        m.toldSteal = true;
-        game.ui.spawnDamageText(_b.set(e.pos.x, e.pos.y + e.height + 0.5, e.pos.z), 'FRISST XP!', 'label');
-      }
-    }
+    // frisst freie Erfahrungskristalle (im Koop hat jeder seine eigenen)
+    if (!game.coop) eyeFeed(e, dt, game);
     m.gulpT = Math.max(0, (m.gulpT ?? 0) - dt);
     m.vortexCd -= dt;
     if (m.vortexT > 0) {
       m.vortexT -= dt;
-      const pl = game.player;
-      if (!pl.dead && !game.supers.active) {
-        let dx = eyeP.x - pl.pos.x;
-        let dz = eyeP.z - pl.pos.z;
-        const d = Math.hypot(dx, dz) || 1;
-        dx /= d;
-        dz /= d;
-        if (d > 1.6) {
-          const pull = 3.8 * clamp(1.25 - d / 24, 0.35, 1) * (pl.dashT > 0 ? 0.25 : 1);
-          pl.pos.x += dx * pull * dt;
-          pl.pos.z += dz * pull * dt;
-          game.world.resolve(pl.pos, 0.45);
-        }
-        m.fxT = (m.fxT ?? 0) - dt;
-        if (m.fxT <= 0) {
-          m.fxT = 0.05;
-          const a = Math.random() * TAU;
-          const r = 2 + Math.random() * 3;
-          _c.set(pl.pos.x + Math.cos(a) * r, pl.pos.y + 0.4 + Math.random() * 1.6, pl.pos.z + Math.sin(a) * r);
-          _d.subVectors(eyeP, _c).normalize();
-          game.effects.sparks(_c, _d.x, _d.y, _d.z, 0xc08aff, 2, 14, 0.15);
-          if (Math.random() < 0.3) game.effects.ring(eyeP, 0x9a5aff, 4.5, 0.4, 0.35, 0.6);
-        }
-      }
+      if (!game.coop) eyePull(e, dt, game);
       // nach dem Sog spuckt es alles wieder aus
       if (m.vortexT <= 0) {
         const n = game.wave >= 10 ? 18 : 12;
@@ -1031,14 +1101,8 @@ const eye: Behaviour = {
     return true;
   },
   onDeath(e, game) {
-    const stolen = e.mem.stolen as number;
     e.hoverY = 0;
-    if (stolen > 0) {
-      const back = Math.round(stolen * 1.5);
-      game.pickups.spawnXpBurst(_a.set(e.pos.x, e.pos.y + 2, e.pos.z), back, 10);
-      game.ui.spawnDamageText(_b.set(e.pos.x, e.pos.y + 3.4, e.pos.z), `+${back} XP`, 'heal');
-      game.effects.burst(_a, 0xffd36e, 24, 7, { up: 0.5, life: 0.7, size: 0.16 });
-    }
+    if (!game.coop) eyeReturn(e, game);
     game.effects.explosion(_a.set(e.pos.x, e.pos.y + 2, e.pos.z), 2.4, 0xb06aff, 'shock');
   },
 };

@@ -430,6 +430,24 @@ body.touch-ui .hud .combo-num {
   font-size: 40px;
 }
 
+/* Gesammeltes: unter die Pause-Taste statt dahinter */
+body.touch-ui .hud .loot-hud {
+  left: calc(12px + env(safe-area-inset-left, 0px));
+  top: calc(62px + env(safe-area-inset-top, 0px));
+  gap: 3px;
+}
+
+body.touch-ui .hud .loot-hud span {
+  gap: 6px;
+  padding: 2px 8px 2px 6px;
+  font-size: 12px;
+}
+
+body.touch-ui .hud .loot-hud .gi {
+  width: 16px;
+  height: 16px;
+}
+
 /* Hochkant-Smartphones: Leben/XP nach oben unter die Wellenanzeige, damit Stick & Buttons unten Platz haben */
 @media (max-width: 640px) and (orientation: portrait) {
   body.touch-ui .hud .dock {
@@ -440,6 +458,9 @@ body.touch-ui .hud .combo-num {
   }
   body.touch-ui .hud .boss-wrap {
     margin-top: 86px;
+  }
+  body.touch-ui .hud .loot-hud {
+    top: calc(226px + env(safe-area-inset-top, 0px));
   }
   .tc-stick-base {
     left: calc(74px + env(safe-area-inset-left, 0px));

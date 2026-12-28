@@ -62,7 +62,8 @@ export abstract class Rules {
 
   /** Pro Bild im laufenden Spiel. `dt` ist die (ggf. verlangsamte) Weltzeit. */
   abstract update(dt: number): void;
-  abstract startEvent(): void;
+  /** `seed` (0..1) ist im Koop bei allen gleich */
+  abstract startEvent(seed: number): void;
   /** Runde vorbei: alles Flüchtige wegräumen */
   abstract stop(): void;
   /** Objekte, deren Shader vorab übersetzt werden sollen */
@@ -70,6 +71,36 @@ export abstract class Rules {
 
   /** Ein Gegner wurde getroffen (nicht durch Dauerschaden) */
   struck(_e: Enemy): void {}
+
+  /** Koop: Was der Gastgeber meldet – oder worum ihn ein Gast bittet */
+  remote(_what: string, _a: number, _b: number): void {}
+
+  /** Gastgeber: an alle. Gast: Bitte an den Gastgeber */
+  protected signal(what: string, a: number, b = 0): void {
+    const { coop } = this.game;
+    if (!coop) return;
+    if (coop.isHost) coop.tell('realm', what, a, b);
+    else coop.ask('realm', what, a, b);
+  }
+
+  /** Was die Welt den Gegnern antut, rechnet im Koop nur der Gastgeber – sichtbar für alle */
+  protected onHorde(fn: () => void, at?: THREE.Vector3): void {
+    const { coop } = this.game;
+    if (!coop) fn();
+    else if (coop.isHost) coop.loud(fn, at);
+  }
+
+  /** Nur das eigene Bild: jeder Mitspieler zeigt es selbst */
+  protected scenery(fn: () => void, at?: THREE.Vector3): void {
+    const { coop } = this.game;
+    if (coop) coop.quiet(fn, at);
+    else fn();
+  }
+
+  /** Um wen sich das Geschehen gerade dreht */
+  protected get focus() {
+    return this.game.coop ? this.game.coop.anyone : this.game.player;
+  }
 
   meter(): Meter | null {
     return null;

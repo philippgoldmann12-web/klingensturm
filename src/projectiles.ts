@@ -899,12 +899,26 @@ export class ProjectileManager {
         s.mesh.visible = false;
         continue;
       }
+      if (game.shared && this.absorbed(s, rr, game)) continue;
       s.mesh.position.copy(s.pos);
       s.glow.scale.setScalar(s.radius * 4.2 * (1 + Math.sin(s.life * 22) * 0.12));
       lightField.point(s.pos.x, s.pos.y, s.pos.z, s.color, 5, 1.3);
       // Schweif, damit man die Flugbahn lesen kann
       game.effects.glow(s.pos.x, s.pos.y, s.pos.z, s.color, s.radius * 2.2, 0.16, 1.6, 0.3, 0.7);
     }
+  }
+
+  /** Koop: trifft es einen Mitspieler, ist es auch hier weg (den Schaden rechnet er selbst) */
+  private absorbed(s: EnemyShot, rr: number, game: Game): boolean {
+    for (const h of game.heroes) {
+      if (h === game.player || h.dashT > 0) continue;
+      if ((s.pos.x - h.pos.x) ** 2 + (s.pos.y - h.pos.y - 1.05) ** 2 + (s.pos.z - h.pos.z) ** 2 >= rr * rr) continue;
+      game.effects.explosion(s.pos, 0.9, s.color, 'light');
+      s.active = false;
+      s.mesh.visible = false;
+      return true;
+    }
+    return false;
   }
 
   update(dt: number, game: Game): void {

@@ -84,7 +84,7 @@ export class RealmRuntime {
       this.introT = INTRO_TIME;
     }
     this.introT -= dt;
-    if (rules.eventLeft <= 0) {
+    if (rules.eventLeft <= 0 && !this.game.puppets) {
       this.next -= dt;
       if (this.next <= 0) this.startEvent();
     }
@@ -113,6 +113,11 @@ export class RealmRuntime {
     (this.meterEl!.querySelector('i') as HTMLElement).style.transform = `scaleX(${Math.min(1, Math.max(0, meter.value)).toFixed(3)})`;
   }
 
+  /** Koop: Nachricht zu den Regeln der Welt */
+  remote(what: string, a: number, b: number): void {
+    this.rules?.remote(what, a, b);
+  }
+
   struck(e: Enemy): void {
     this.rules?.struck(e);
   }
@@ -138,10 +143,12 @@ export class RealmRuntime {
     return `${this.def.event} beginnt!`;
   }
 
-  private startEvent(): void {
-    const rules = this.rules!;
+  startEvent(seed = Math.random()): void {
+    const { rules } = this;
+    if (!rules) return;
+    if (!this.game.puppets) this.game.coop?.tell('event', seed);
     this.next = rules.every;
-    rules.startEvent();
+    rules.startEvent(seed);
     this.game.ui.announce(rules.eventName, rules.eventTip);
   }
 }

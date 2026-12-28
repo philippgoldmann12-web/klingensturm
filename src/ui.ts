@@ -55,6 +55,7 @@ export class UI {
   onRestart: (() => void) | null = null;
   /** Schmiede im Hauptmenü öffnen */
   onForge: (() => void) | null = null;
+  onCoop: (() => void) | null = null;
   /** Chronik im Hauptmenü öffnen */
   onChronicle: (() => void) | null = null;
   onHeroes: (() => void) | null = null;
@@ -300,7 +301,10 @@ export class UI {
           <div class="diff-flavor" id="diff-flavor"></div>
         </div>
         <div class="menu-actions">
-          <button class="btn" id="btn-play"><span>Spiel starten</span><small id="play-diff"></small></button>
+          <div class="menu-start">
+            <button class="btn" id="btn-play"><span>Spiel starten</span><small id="play-diff"></small></button>
+            <button class="btn" id="btn-coop"><span>Mit Freunden</span><small>Koop online · K</small></button>
+          </div>
           <div class="menu-tiles">
             <button class="btn hero-btn" id="btn-heroes"><span class="row">${heroIcon('ritter')}Helden</span><small id="hero-sub">Taste H</small></button>
             <button class="btn smith worlds-btn" id="btn-worlds" style="--w:${worldDef(currentWorld()).color}"><span class="row"><svg class="gi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><ellipse cx="12" cy="12" rx="3.8" ry="8.5"/><path d="M4 9.5h16M4 14.5h16"/></svg>Welten</span><small>${worldDef(currentWorld()).name} · R</small></button>
@@ -469,6 +473,7 @@ export class UI {
     });
 
     $('btn-play').addEventListener('click', () => this.onStart?.());
+    $('btn-coop').addEventListener('click', () => this.onCoop?.());
     $('btn-forge').addEventListener('click', () => this.onForge?.());
     $('btn-chronicle').addEventListener('click', () => this.onChronicle?.());
     $('btn-heroes').addEventListener('click', () => this.onHeroes?.());
@@ -512,6 +517,7 @@ export class UI {
       else if (e.code === 'ArrowLeft' || e.code === 'KeyA') this.pickDifficulty(DIFFICULTIES[Math.max(0, idx - 1)]);
       else if (e.code === 'ArrowRight' || e.code === 'KeyD') this.pickDifficulty(DIFFICULTIES[Math.min(DIFFICULTIES.length - 1, idx + 1)]);
       else if (e.code === 'Enter' || e.code === 'NumpadEnter') this.onStart?.();
+      else if (e.code === 'KeyK') this.onCoop?.();
       else if (e.code === 'KeyF') this.onForge?.();
       else if (e.code === 'KeyC') this.onChronicle?.();
       else if (e.code === 'KeyH') this.onHeroes?.();

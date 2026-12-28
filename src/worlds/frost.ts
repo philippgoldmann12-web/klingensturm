@@ -668,9 +668,9 @@ class FrostRules extends Rules {
     };
   }
 
-  startEvent(): void {
+  startEvent(seed: number): void {
     this.eventLeft = this.duration;
-    const a = Math.random() * TAU;
+    const a = seed * TAU;
     this.realm.windDir.set(Math.cos(a), Math.sin(a));
     this.sound.howl();
     this.game.screenFlash(0xcfe4ff, 0.14);
@@ -743,7 +743,7 @@ class FrostRules extends Rules {
       game.world.resolve(pp, 0.45);
     }
 
-    for (const e of game.enemies.list) {
+    for (const e of game.puppets ? [] : game.enemies.list) {
       if (e.gone || e.dormant) continue;
       const ice = liquid.sdf(e.pos.x, e.pos.z) < -0.1;
       // auf Eis bremst nichts: Treffer schleudern fast viermal so weit
@@ -772,24 +772,35 @@ class FrostRules extends Rules {
     }
   }
 
-  private shatter(c: Crystal): void {
+  override remote(what: string, i: number): void {
+    const c = this.crystals[i];
+    if (what === 'shatter' && c && c.cool <= 0) this.shatter(c, this.game.puppets);
+  }
+
+  /** `echo` = der Gastgeber hat es gemeldet */
+  private shatter(c: Crystal, echo = false): void {
     const game = this.game;
     c.cool = 20;
     c.mesh.visible = false;
+    if (!echo) this.signal('shatter', this.crystals.indexOf(c));
     const at = new THREE.Vector3(c.x, c.y + 0.8, c.z);
-    game.effects.explosion(at, 5.5, 0x8ae8ff, 'frost');
-    game.effects.shards(at, 0xc8f4ff, 34, 3);
-    game.effects.beam(at, 0x6ad8ff, 1.2, 9, 0.6);
-    for (const e of this.near(c.x, c.z, 6.5)) {
-      const dx = e.pos.x - c.x;
-      const dz = e.pos.z - c.z;
-      const l = Math.hypot(dx, dz) || 1;
-      this.hit(e, 0.3, dx / l, dz / l, 4, 0x8ae8ff);
-      if (e.dead) continue;
-      e.applyStun(2.4);
-      e.applySlow(0.5, 4.5);
-    }
-    this.sound.shatter();
-    game.shake(0.45);
+    this.scenery(() => {
+      game.effects.explosion(at, 5.5, 0x8ae8ff, 'frost');
+      game.effects.shards(at, 0xc8f4ff, 34, 3);
+      game.effects.beam(at, 0x6ad8ff, 1.2, 9, 0.6);
+      this.sound.shatter();
+      game.shake(0.45);
+    }, at);
+    this.onHorde(() => {
+      for (const e of this.near(c.x, c.z, 6.5)) {
+        const dx = e.pos.x - c.x;
+        const dz = e.pos.z - c.z;
+        const l = Math.hypot(dx, dz) || 1;
+        this.hit(e, 0.3, dx / l, dz / l, 4, 0x8ae8ff);
+        if (e.dead) continue;
+        e.applyStun(2.4);
+        e.applySlow(0.5, 4.5);
+      }
+    }, at);
   }
 }

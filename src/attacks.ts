@@ -1,9 +1,9 @@
 import * as THREE from 'three';
-import { falling } from './boss/props';
 import type { AICtx, Behaviour, Steer } from './enemyAI';
 import type { Enemy, EnemyType } from './enemies';
 import type { Game } from './game';
 import { clamp } from './math';
+import type { Player } from './player';
 
 /**
  * Sonderangriffe der vier Grundgegner. Jeder Angriff ist ein kleines Drehbuch
@@ -68,7 +68,7 @@ function glint(k: Cast, color: number, size = 2): void {
 function* rush(k: Cast, dirX: number, dirZ: number, length: number, seconds: number, damage: number): Generator<void, boolean, void> {
   const { e, game } = k;
   const speed = length / seconds;
-  let struck = false;
+  const struck = new Set<Player>();
   let ghost = 0;
   e.mem.rushing = true;
   e.noPush = true;
@@ -85,10 +85,10 @@ function* rush(k: Cast, dirX: number, dirZ: number, length: number, seconds: num
       game.effects.trail(_a.set(e.pos.x, e.pos.y + e.height * 0.45, e.pos.z), e.cfg.color);
       game.effects.dust(e.pos, 2, e.radius);
     }
-    const p = game.player.pos;
-    if (!struck && Math.hypot(p.x - e.pos.x, p.z - e.pos.z) < e.radius + 0.8) {
-      struck = true;
-      game.player.takeDamage(damage, game, e);
+    for (const h of game.heroes) {
+      if (struck.has(h) || Math.hypot(h.pos.x - e.pos.x, h.pos.z - e.pos.z) >= e.radius + 0.8) continue;
+      struck.add(h);
+      h.takeDamage(damage, game, e);
     }
     // gegen ein Hindernis gelaufen
     if (Math.hypot(e.pos.x - wantX, e.pos.z - wantZ) > speed * k.dt * 0.6) {
@@ -209,7 +209,7 @@ function* boulders(k: Cast): Script {
     const at = lead(game, i * 0.55);
     const y = game.world.heightAt(at.x, at.z);
     const delay = 1.05;
-    game.bosses.hazards.add(falling(game.scene, e, 'boulder', at.x, y, at.z, delay, { height: 18, scale: 0.75, spin: 5 }));
+    game.bosses.hazards.fall({ owner: e, kind: 'boulder', x: at.x, y, z: at.z, dur: delay, height: 18, scale: 0.75, spin: 5 });
     game.bosses.hazards.circle({
       owner: e,
       x: at.x,

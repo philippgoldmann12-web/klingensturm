@@ -58,6 +58,13 @@ export class Rites {
     return mesh;
   }
 
+  clear(): void {
+    for (const mesh of this.batches) {
+      mesh.count = 0;
+      mesh.visible = false;
+    }
+  }
+
   private place(mesh: THREE.InstancedMesh, x: number, y: number, z: number, yaw: number, pitch: number, size: number, length = size): void {
     this.part.position.set(x, y, z);
     this.part.rotation.set(pitch, yaw, 0, 'YXZ');

@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import { clamp, damp, TAU } from '../math';
 import { approach, bossBehaviour, choose, ease, recover, summon, turnTo, wait, yawTo, type Brain, type Script } from './common';
 import type { Hazard } from './hazards';
-import { falling } from './props';
 import * as sfx from './sfx';
 
 /**
@@ -87,7 +86,7 @@ function* bellDrop(b: Brain): Script {
     const z = p.z + game.player.vel.z * lead;
     const y = game.world.heightAt(x, z);
     const delay = 1.05;
-    hz.add(falling(game.scene, e, 'bell', x, y, z, delay, { height: 14, scale: 1.6, stay: 0.35 }));
+    hz.fall({ owner: e, kind: 'bell', x, y, z, dur: delay, height: 14, scale: 1.6, stay: 0.35 });
     hz.circle({
       owner: e,
       x,
@@ -151,36 +150,7 @@ function* requiem(b: Brain): Script {
       g.screenFlash(0xc8ffe0, 0.2);
     },
   });
-  let t = 0;
-  let fx = 0;
-  const pull: Hazard = {
-    owner: e,
-    update: (dt, g) => {
-      t += dt;
-      const p = g.player;
-      const dx = e.pos.x - p.pos.x;
-      const dz = e.pos.z - p.pos.z;
-      const d = Math.hypot(dx, dz);
-      if (d > 2.6 && d < 30 && !p.dead) {
-        const s = 3.6 * clamp(t / 0.5, 0, 1) * dt;
-        p.pos.x += (dx / d) * s;
-        p.pos.z += (dz / d) * s;
-      }
-      fx -= dt;
-      if (fx <= 0) {
-        fx = 0.06;
-        const a = Math.random() * TAU;
-        const r = 7 + Math.random() * 7;
-        const x = e.pos.x + Math.sin(a) * r;
-        const z = e.pos.z + Math.cos(a) * r;
-        g.effects.emit({ x, y: g.world.heightAt(x, z) + 0.4 + Math.random() * 1.4, z, vx: -Math.sin(a) * r * 1.5, vz: -Math.cos(a) * r * 1.5, vy: 0.4, life: 0.55, size: 0.16, color: COLOR, boost: 2.4 });
-      }
-      return t < dur;
-    },
-    threatens: () => false,
-    free: () => {},
-  };
-  hz.add(pull);
+  hz.pull({ owner: e, color: COLOR, dur });
   yield* wait(b, dur, (k) => (b.k = k));
   e.mem.toll = false;
   e.mem.swing = 1.6;

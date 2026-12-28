@@ -85,20 +85,47 @@ export class Harvest {
   }
 
   // ============================================================ Auftauchen
-  /** Neue Welle: alles Alte weg, frische Vorkommen her. Liefert einen Text dazu. */
-  spawnWave(wave: number): string {
+  /** Text zu den Vorkommen dieser Welle */
+  summary = '';
+
+  /** Neue Welle: alles Alte weg, frische Vorkommen her (`given` = Vorgabe des Koop-Gastgebers). */
+  spawnWave(wave: number, given?: [string, THREE.Vector3, number][]): [string, THREE.Vector3, number][] {
     // das gerade bearbeitete Vorkommen bleibt stehen (beim Erzabbau läuft die Welt weiter)
     for (const n of [...this.nodes]) if (n !== this.working) this.retire(n);
+    const list = given ?? this.plan(wave);
+    let ores = 0;
+    for (const [kind, pos, delay] of list) {
+      if (![...CRYSTALS, ...WOODS].includes(kind as NodeId) || this.nodes.length >= MAX_NODES) continue;
+      if (!isWood(kind as NodeId)) ores++;
+      this.add(kind as NodeId, pos, delay);
+    }
+    this.summary = `${ores} Erzadern · ${list.length - ores} Sonderbäume`;
+    return list;
+  }
+
+  private plan(wave: number): [string, THREE.Vector3, number][] {
     const total = nodeCount(wave, getDifficulty().extraNodes);
-    const ores = Math.ceil(total / 2);
-    const trees = total - ores;
+    const list: [string, THREE.Vector3, number][] = [];
     // Adern und Bäume abwechselnd rundherum verteilt
     const turn = Math.random() * TAU;
     for (let i = 0; i < total; i++) {
       const wood = i % 2 === 1;
-      this.add(wood ? this.nextWood() : this.nextOre(), this.findSpot(turn + (i / total) * TAU), 0.25 + i * 0.11);
+      const pos = this.findSpot(turn + (i / total) * TAU, 11, 20, list.map((x) => x[1]));
+      list.push([wood ? this.nextWood() : this.nextOre(), pos, 0.25 + i * 0.11]);
     }
-    return `${ores} Erzadern · ${trees} Sonderbäume`;
+    return list;
+  }
+
+  /** Was noch steht (für später dazukommende Mitspieler) */
+  get standing(): [string, THREE.Vector3, number][] {
+    return this.nodes.map((n) => [n.kind, n.pos, 0]);
+  }
+
+  /** Minispiel abbrechen, das Vorkommen bleibt stehen */
+  abort(): void {
+    this.active?.abort();
+    this.active = null;
+    this.working = null;
   }
 
   /** Einzelnes Vorkommen (Cheat-Konsole). */
@@ -108,9 +135,9 @@ export class Harvest {
     return true;
   }
 
-  private findSpot(angle: number, minR = 11, spread = 20): THREE.Vector3 {
-    const { world, player } = this.game;
-    const p = player.pos;
+  private findSpot(angle: number, minR = 11, spread = 20, planned: THREE.Vector3[] = []): THREE.Vector3 {
+    const { world } = this.game;
+    const p = this.game.coop ? this.game.coop.centre : this.game.player.pos;
     for (let i = 0; i < 16; i++) {
       const tight = i < 8;
       const a = angle + (Math.random() - 0.5) * (tight ? 0.6 : TAU);
@@ -119,6 +146,7 @@ export class Harvest {
       const z = p.z + Math.sin(a) * r;
       if (!world.isFree(x, z, 1.8)) continue;
       if (this.nodes.some((n) => (n.pos.x - x) ** 2 + (n.pos.z - z) ** 2 < 49)) continue;
+      if (planned.some((q) => (q.x - x) ** 2 + (q.z - z) ** 2 < 49)) continue;
       // Abstand zu den Orten der Karte
       if (this.game.landmarks.items.some((l) => (l.pos.x - x) ** 2 + (l.pos.z - z) ** 2 < 81)) continue;
       return new THREE.Vector3(x, world.heightAt(x, z), z);

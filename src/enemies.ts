@@ -6,6 +6,7 @@ import { ATTACKS } from './attacks';
 import { BEHAVIOURS, type AICtx, type Behaviour, type Steer } from './enemyAI';
 import { createEnemyModel, gibMaterials } from './enemyModels';
 import type { CharParts } from './models';
+import type { Player } from './player';
 import type { BossId } from './boss/common';
 import { BOSSES } from './boss/defs';
 import type { EliteState } from './boss/elites';
@@ -41,6 +42,21 @@ export interface SpawnOpts {
   gen?: number;
   /** welcher Boss (nur für Typ 'boss') */
   boss?: BossId;
+  /** Koop: Nummer beim Gastgeber (Gäste vergeben keine eigenen) */
+  id?: number;
+}
+
+/** Was ein Held einem Gegner außer Schaden noch antun kann */
+export type Status = 'slow' | 'stun' | 'burn' | 'pull' | 'shove' | 'drag' | 'lift' | 'halt';
+
+/**
+ * Koop-Weiche für solche Wirkungen: `false` lässt sie verpuffen (Abbilder der
+ * Mitspieler), beim Gast geht zugleich eine Meldung an den Gastgeber hinaus.
+ */
+type StatusGate = (e: Enemy, what: Status, a: number, b: number, c: number) => boolean;
+let gate: StatusGate | null = null;
+export function setStatusGate(g: StatusGate | null): void {
+  gate = g;
 }
 
 /** Zusatzinfos zu einem Treffer (Wucht der Reaktion). */
@@ -146,7 +162,7 @@ const _q = new THREE.Quaternion();
 const _fwd = new THREE.Vector3(0, 0, 1);
 
 export class Enemy {
-  readonly id = nextId++;
+  readonly id: number;
   readonly type: EnemyType;
   readonly pos = new THREE.Vector3();
   readonly group = new THREE.Group();
@@ -257,7 +273,14 @@ export class Enemy {
   mem: any = {};
   readonly beh: Behaviour | null;
 
+  /** Koop: wessen Feuer hier brennt (−1 = das der Welt) */
+  burnBy = 0;
+  /** Koop: auf wen er es abgesehen hat, und wann er es sich neu überlegt */
+  prey: Player | null = null;
+  preyT = 0;
+
   constructor(scene: THREE.Scene, type: EnemyType, pos: THREE.Vector3, wave: number, opts: SpawnOpts = {}) {
+    this.id = opts.id ?? nextId++;
     this.type = type;
     this.bossId = type === 'boss' ? (opts.boss ?? 'demon') : null;
     const variant = this.bossId && this.bossId !== 'demon' ? BOSSES[this.bossId] : null;
@@ -373,7 +396,7 @@ export class Enemy {
       this.burnTick -= dt;
       if (this.burnTick <= 0) {
         this.burnTick = 0.5;
-        game.damageEnemy(this, this.burnDps * 0.5, false, 0, 0, 0, 'dot');
+        game.damageEnemy(this, this.burnDps * 0.5, false, 0, 0, 0, 'dot', { burn: true });
         game.effects.embers(_v.set(this.pos.x, this.pos.y + this.height * 0.45, this.pos.z), 0xff6a1a, 5, this.radius, 2.4);
         if (this.dead) return;
       }
@@ -583,7 +606,7 @@ export class Enemy {
     }
   }
 
-  private updateTint(dt: number): void {
+  updateTint(dt: number): void {
     if (this.flash > 0) {
       this.flash -= dt;
       // erst grellweiß, dann rot ausklingend
@@ -625,7 +648,7 @@ export class Enemy {
   }
 
   /** Körper reagiert auf einen Treffer aus Richtung (dx, dz). */
-  private reactTo(dx: number, dz: number, power: number): void {
+  reactTo(dx: number, dz: number, power: number): void {
     const y = this.group.rotation.y;
     const lx = dx * Math.cos(y) - dz * Math.sin(y);
     const lz = dx * Math.sin(y) + dz * Math.cos(y);
@@ -641,7 +664,7 @@ export class Enemy {
     this.shakeAmp = (0.08 + 0.09 * power) * (this.type === 'boss' ? 0.6 : 1);
   }
 
-  private applyHitPose(dt: number): void {
+  applyHitPose(dt: number): void {
     const h = Math.min(dt, 1 / 40);
     this.flinchVX += (-240 * this.flinchX - 15 * this.flinchVX) * h;
     this.flinchX += this.flinchVX * h;
@@ -696,7 +719,10 @@ export class Enemy {
         game.effects.explosion(this.pos, 7.2, 0xff5a3c, 'earth');
         game.shake(0.9);
         game.audio.bossSlam();
-        if (d < 7.2) game.player.takeDamage(this.damage * 1.5, game, this);
+        for (const h of game.heroes) {
+          const hd = h === game.player ? d : Math.hypot(h.pos.x - this.pos.x, h.pos.z - this.pos.z);
+          if (hd < 7.2) h.takeDamage(this.damage * 1.5, game, this);
+        }
         game.bosses.demonSlam(this);
       }
       return;
@@ -901,12 +927,14 @@ export class Enemy {
   }
 
   applySlow(amount: number, dur: number): void {
+    if (gate && !gate(this, 'slow', amount, dur, 0)) return;
     const a = this.type === 'boss' ? amount * 0.5 : amount;
     this.slowAmt = this.slowT > 0 ? Math.max(this.slowAmt, a) : a;
     this.slowT = Math.max(this.slowT, dur);
   }
 
   applyStun(dur: number): void {
+    if (gate && !gate(this, 'stun', dur, 0, 0)) return;
     this.stunT = Math.max(this.stunT, this.type === 'boss' ? dur * 0.3 : dur);
     if (this.type !== 'boss') {
       this.action = 'none';
@@ -915,6 +943,7 @@ export class Enemy {
   }
 
   applyBurn(dps: number, dur: number): void {
+    if (gate && !gate(this, 'burn', dps, dur, 0)) return;
     this.burnDps = Math.max(this.burnT > 0 ? this.burnDps : 0, dps);
     this.burnT = Math.max(this.burnT, dur);
     if (this.burnTick <= 0) this.burnTick = 0.5;
@@ -922,12 +951,41 @@ export class Enemy {
 
   /** Zieht den Gegner in Richtung (x, z) (Sense). */
   pull(x: number, z: number, strength: number): void {
+    if (gate && !gate(this, 'pull', x, z, strength)) return;
     const dx = x - this.pos.x;
     const dz = z - this.pos.z;
     const d = Math.hypot(dx, dz) || 1;
     const k = (strength * 1.3) / this.mass;
     this.kb.x += (dx / d) * k;
     this.kb.z += (dz / d) * k;
+  }
+
+  /** Stößt ihn mit dieser Geschwindigkeit fort */
+  shove(vx: number, vz: number): void {
+    if (gate && !gate(this, 'shove', vx, vz, 0)) return;
+    this.kb.x += vx;
+    this.kb.z += vz;
+  }
+
+  /** Rückt ihn sofort ein Stück (Strudel und Sog, Bild für Bild) */
+  drag(dx: number, dz: number): void {
+    if (gate && !gate(this, 'drag', dx, dz, 0)) return;
+    this.pos.x += dx;
+    this.pos.z += dz;
+  }
+
+  /** Nimmt ihm allen Schwung */
+  halt(): void {
+    if (gate && !gate(this, 'halt', 0, 0, 0)) return;
+    this.kb.set(0, 0, 0);
+  }
+
+  /** Hebt ihn vom Boden (m/s) */
+  lift(v: number): void {
+    if (gate && !gate(this, 'lift', v, 0, 0)) return;
+    this.vy = Math.max(this.vy, v);
+    this.airborne = true;
+    this.airY = Math.max(this.airY, 0.02);
   }
 
   takeDamage(dmg: number, dirX: number, dirZ: number, knockback: number, game: Game, flash = true, hit: EnemyHit = {}): void {
@@ -966,9 +1024,23 @@ export class Enemy {
     }
   }
 
-  private die(game: Game, dirX: number, dirZ: number, heavy: boolean, overkill: boolean): void {
+  die(game: Game, dirX: number, dirZ: number, heavy: boolean, overkill: boolean): void {
     this.dead = true;
     this.deadT = 0;
+    // Koop: jeder zeigt den Fall selbst, nur das Verhalten danach kommt vom Gastgeber
+    const coop = game.coop;
+    if (coop) {
+      coop.fall(this, dirX, dirZ, heavy, overkill, () => this.collapse(game, dirX, dirZ, heavy, overkill));
+      return;
+    }
+    this.collapse(game, dirX, dirZ, heavy, overkill);
+    this.beh?.onDeath?.(this, game);
+    game.onEnemyKilled(this);
+    for (const x of this.extras) x.visible = false;
+  }
+
+  /** Der sichtbare Teil des Sterbens */
+  private collapse(game: Game, dirX: number, dirZ: number, heavy: boolean, overkill: boolean): void {
     let dx = dirX;
     let dz = dirZ;
     if (dx * dx + dz * dz < 0.01) {
@@ -1014,12 +1086,9 @@ export class Enemy {
     // angekündigte Angriffe sterben mit ihm
     if (this.type !== 'boss') game.bosses.hazards.clearOwner(this);
     this.poise = 'none';
-    this.beh?.onDeath?.(this, game);
-    game.onEnemyKilled(this);
-    for (const x of this.extras) x.visible = false;
   }
 
-  private updateCorpse(dt: number, game: Game): void {
+  updateCorpse(dt: number, game: Game): void {
     this.deadT += dt;
     if (!this.group.visible) return;
 
@@ -1170,6 +1239,8 @@ export class Enemy {
 
 export class EnemyManager {
   readonly list: Enemy[] = [];
+  /** Koop: jeder frisch Erschienene geht hier durch (mehr Leben, Meldung an die Gäste) */
+  onSpawn: ((e: Enemy) => void) | null = null;
 
   constructor(
     private scene: THREE.Scene,
@@ -1185,13 +1256,21 @@ export class EnemyManager {
   spawn(type: EnemyType, pos: THREE.Vector3, wave: number, opts: SpawnOpts = {}): Enemy {
     const enemy = new Enemy(this.scene, type, pos, wave, opts);
     this.list.push(enemy);
+    this.onSpawn?.(enemy);
     return enemy;
   }
 
   update(dt: number, game: Game, realDt: number): void {
-    const player = game.player;
-    const info = { pos: player.pos, radius: 0.5 };
-    for (const e of this.list) e.update(dt, info, game, this.list, realDt);
+    if (game.coop) game.coop.moveEnemies(dt, realDt);
+    else {
+      const info = { pos: game.player.pos, radius: 0.5 };
+      for (const e of this.list) e.update(dt, info, game, this.list, realDt);
+    }
+    this.sweep();
+  }
+
+  /** Gefallene nach einer Weile wegräumen */
+  private sweep(): void {
     let corpses = 0;
     for (let i = this.list.length - 1; i >= 0; i--) {
       const e = this.list[i];

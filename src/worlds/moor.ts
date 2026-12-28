@@ -866,7 +866,7 @@ class MoorRules extends Rules {
       const big = 1 + this.realm.pulse.value * 0.35;
       p.group.scale.setScalar(big * (1 + Math.sin(t * 2.6 + p.x) * 0.05));
       if (this.playerIn(p.x, p.z, 1.3) && player.lift < 1) this.burst(p);
-      else if (game.enemies.list.some((e) => !e.gone && !e.dormant && (e.pos.x - p.x) ** 2 + (e.pos.z - p.z) ** 2 < (0.9 + e.radius) ** 2)) this.burst(p);
+      else if (!game.puppets && game.enemies.list.some((e) => !e.gone && !e.dormant && (e.pos.x - p.x) ** 2 + (e.pos.z - p.z) ** 2 < (0.9 + e.radius) ** 2)) this.burst(p);
     }
 
     // ---- Giftwolken
@@ -884,11 +884,13 @@ class MoorRules extends Rules {
       c.tick -= dt;
       if (c.tick > 0) continue;
       c.tick = 0.5;
-      for (const e of this.near(c.x, c.z, CLOUD_R)) {
-        const dmg = e.maxHp * (e.type === 'boss' ? 0.008 : 0.075);
-        game.damageEnemy(e, dmg, false, 0, 0, 0, 'dot');
-        if (!e.dead) e.applySlow(0.4, 0.8);
-      }
+      this.onHorde(() => {
+        for (const e of this.near(c.x, c.z, CLOUD_R)) {
+          const dmg = e.maxHp * (e.type === 'boss' ? 0.008 : 0.075);
+          game.damageEnemy(e, dmg, false, 0, 0, 0, 'dot');
+          if (!e.dead) e.applySlow(0.4, 0.8);
+        }
+      }, c.group.position);
       if (this.playerIn(c.x, c.z, CLOUD_R * 0.7) && player.lift < 1) this.erode(0.012);
       game.effects.embers(this.ground(c.x, c.z), 0xc070ff, 8, CLOUD_R * 0.7, 1.4);
     }
@@ -946,7 +948,14 @@ class MoorRules extends Rules {
     game.punch(-4);
   }
 
-  private burst(p: Puff): void {
+  override remote(what: string, i: number): void {
+    const p = this.puffs[i];
+    if (what === 'puff' && p && p.cool <= 0) this.burst(p, this.game.puppets);
+  }
+
+  /** `echo` = der Gastgeber hat es gemeldet */
+  private burst(p: Puff, echo = false): void {
+    if (!echo) this.signal('puff', this.puffs.indexOf(p));
     p.cool = 16;
     p.group.visible = false;
     const c = this.clouds.reduce((a, b) => (b.life < a.life ? b : a));
@@ -956,9 +965,11 @@ class MoorRules extends Rules {
     c.z = p.z;
     c.group.position.set(p.x, p.y, p.z);
     c.group.visible = true;
-    this.sound.puff();
     const at = this.ground(p.x, p.z).clone().setY(p.y + 0.6);
-    this.game.effects.burst(at, 0xc070ff, 40, 8, { up: 0.8, life: 0.8, size: 0.15 });
-    this.game.effects.ring(this.ground(p.x, p.z), 0xb050ff, 0.5, CLOUD_R, 0.45, 0.8);
+    this.scenery(() => {
+      this.sound.puff();
+      this.game.effects.burst(at, 0xc070ff, 40, 8, { up: 0.8, life: 0.8, size: 0.15 });
+      this.game.effects.ring(this.ground(p.x, p.z), 0xb050ff, 0.5, CLOUD_R, 0.45, 0.8);
+    }, at);
   }
 }

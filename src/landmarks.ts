@@ -191,6 +191,10 @@ export class LandmarkManager {
   /** Schwurglocke: Restzeit ohne Treffer (0 = kein Schwur) */
   private bellT = 0;
   private bellSpawnT = 0;
+  /** so lange rast die Horde (läuft weiter, auch wenn der eigene Schwur bricht) */
+  private rageT = 0;
+  /** gerade spielt sich nur nach, was ein Mitspieler ausgelöst hat */
+  private echo = false;
   /** Sekunden bis zum nächsten Sternensturz dieser Welle (0 = keiner) */
   private starIn = 0;
   private falling: FallingStar | null = null;
@@ -280,12 +284,18 @@ export class LandmarkManager {
   }
 
   // ============================================================ Spawning
-  spawnWave(wave: number): void {
+  spawnWave(wave: number, given?: [string, THREE.Vector3][]): [string, THREE.Vector3][] {
     // Benutzte Orte aufräumen; ungenutzte ältere ebenfalls ablösen, aktive Prüfungen behalten!
     for (let i = this.items.length - 1; i >= 0; i--) {
       const lm = this.items[i];
       if (this.activeObelisk?.lm === lm || this.activeCurse?.lm === lm || lm.kind === 'stern') continue;
       if (lm.used || (lm.age > 35 && lm.dist > 20)) this.remove(lm);
+    }
+
+    if (given) {
+      this.starIn = 0;
+      for (const [kind, pos] of given) if (LM_BY_ID.has(kind as LandmarkKind) && this.items.length < MAX_LANDMARKS + 2) this.add(kind as LandmarkKind, pos);
+      return given;
     }
 
     // Sternensturz: ab Welle 2 in gut jeder zweiten Welle, irgendwann mittendrin
@@ -309,13 +319,19 @@ export class LandmarkManager {
     }
 
     const baseAng = Math.random() * TAU;
-    toSpawn.forEach((kind, idx) => {
+    return toSpawn.map((kind, idx): [string, THREE.Vector3] => {
       // Welle-1-Truhe nicht zu weit weg, damit man sie sofort sieht
       const minR = wave === 1 && kind === 'truhe' ? 16 : 24;
       const spread = wave === 1 && kind === 'truhe' ? 10 : 38;
       const pos = this.findSpot(baseAng + (idx / Math.max(1, toSpawn.length)) * TAU, minR, spread);
       this.add(kind, pos);
+      return [kind, pos];
     });
+  }
+
+  /** Unbenutzte Orte (für später dazukommende Mitspieler) */
+  get open(): [string, THREE.Vector3][] {
+    return this.items.filter((l) => !l.used && l.kind !== 'stern').map((l) => [l.kind, l.pos]);
   }
 
   /** Einzelnen Ort direkt in Spielernähe platzieren (Cheat-Konsole / Tests). */
@@ -358,8 +374,10 @@ export class LandmarkManager {
     return g;
   }
 
-  private dropStar(to: THREE.Vector3): void {
+  dropStar(to: THREE.Vector3): void {
+    if (this.falling) return;
     const game = this.game;
+    game.coop?.tell('star', to);
     const mesh = this.buildStar();
     const from = new THREE.Vector3(to.x + 26, to.y + 48, to.z - 18);
     mesh.position.copy(from);
@@ -393,14 +411,13 @@ export class LandmarkManager {
     game.shake(0.45);
     // der Einschlag wirft die Gegner ringsum um
     for (const e of game.enemies.list) {
-      if (e.gone) continue;
+      if (e.gone || game.puppets) continue;
       const dx = e.pos.x - f.to.x;
       const dz = e.pos.z - f.to.z;
       const d = Math.hypot(dx, dz) || 1;
       if (d > 7) continue;
       e.applyStun(1.2);
-      e.kb.x += (dx / d) * 12;
-      e.kb.z += (dz / d) * 12;
+      e.shove((dx / d) * 12, (dz / d) * 12);
     }
     this.add('stern', f.to);
   }
@@ -440,13 +457,14 @@ export class LandmarkManager {
   onPlayerHurt(): void {
     if (this.bellT <= 0) return;
     this.bellT = 0;
+    if (!this.game.coop) this.rageT = 0;
     this.game.ui.banner('SCHWUR GEBROCHEN', 'Die Glocke verstummt');
     this.game.audio.chainSnap();
   }
 
   private findSpot(angle: number, minR: number, spread: number): THREE.Vector3 {
-    const { world, player } = this.game;
-    const p = player.pos;
+    const { world } = this.game;
+    const p = this.game.coop ? this.game.coop.centre : this.game.player.pos;
     const harvestNodes = this.game.harvestNodes;
     for (let i = 0; i < 24; i++) {
       const tight = i < 10;
@@ -686,6 +704,7 @@ export class LandmarkManager {
     this.activeObelisk = null;
     this.activeCurse = null;
     this.bellT = 0;
+    this.rageT = 0;
     this.starIn = 0;
     this.pending.length = 0;
     if (this.falling) {
@@ -776,9 +795,10 @@ export class LandmarkManager {
       }
       case 'glocke': {
         if (this.bellT > 0) return false;
+        this.share(lm);
         lm.used = true;
         this.markUsedVisual(lm);
-        this.bellT = BELL_TIME;
+        this.bellT = this.rageT = BELL_TIME;
         this.bellSpawnT = 1.5;
         game.audio.bossSpawn();
         for (let i = 0; i < 3; i++) game.effects.ring(lm.pos, def.color, 0.5, 9 + i * 5, 0.7 + i * 0.25, 0.9, true);
@@ -790,6 +810,7 @@ export class LandmarkManager {
         return false;
       case 'obelisk': {
         if (this.activeObelisk) return false;
+        this.share(lm);
         lm.used = true;
         if (lm.captureDisc) lm.captureDisc.visible = true;
         this.activeObelisk = { lm, progress: 0, duration: 12, spawnT: 0.4 };
@@ -800,6 +821,11 @@ export class LandmarkManager {
       }
       case 'fluchstein': {
         if (this.activeCurse) return false;
+        if (game.puppets) {
+          // die Gezeichneten ruft der Gastgeber, für alle zugleich
+          game.coop!.ask('curse', lm.pos);
+          return true;
+        }
         lm.used = true;
         this.markUsedVisual(lm);
         const ids = new Set<number>();
@@ -821,11 +847,8 @@ export class LandmarkManager {
           e.height *= 1.25;
           ids.add(e.id);
         }
-        this.activeCurse = { lm, enemyIds: ids, total: count, killed: 0 };
-        game.audio.bossSpawn();
-        game.effects.explosion(lm.pos, 5.5, def.color, 'shock');
-        game.shake(0.6);
-        game.ui.banner('FLUCH GEBROCHEN', `Besiege ${count} gezeichnete Feinde für Relikt & Beute!`);
+        this.beginCurse(lm, ids);
+        game.coop?.tell('curse', lm.pos, [...ids]);
         return true;
       }
       case 'quelle': {
@@ -848,8 +871,7 @@ export class LandmarkManager {
           const dz = e.pos.z - lm.pos.z;
           const d = Math.hypot(dx, dz) || 1;
           if (d < 7) {
-            e.kb.x += (dx / d) * 14;
-            e.kb.z += (dz / d) * 14;
+            e.shove((dx / d) * 14, (dz / d) * 14);
           }
         }
         game.ui.banner('QUELLE DER MORGENRÖTE', '+60 % Leben · 15 s Tempo & Angriff');
@@ -920,6 +942,57 @@ export class LandmarkManager {
         return true;
       }
     }
+  }
+
+  private beginCurse(lm: LandmarkInstance, ids: Set<number>): void {
+    const game = this.game;
+    this.activeCurse = { lm, enemyIds: ids, total: ids.size, killed: 0 };
+    game.audio.bossSpawn();
+    game.effects.explosion(lm.pos, 5.5, landmarkById('fluchstein').color, 'shock');
+    game.shake(0.6);
+    game.ui.banner('FLUCH GEBROCHEN', `Besiege ${ids.size} gezeichnete Feinde für Relikt & Beute!`);
+  }
+
+  // ------------------------------------------------------------ Koop
+  /** Prüfungen gelten allen: Was einer weckt, erwacht bei jedem. */
+  private share(lm: LandmarkInstance): void {
+    if (!this.echo) this.game.coop?.share(lm.kind, lm.pos);
+  }
+
+  /** Den Ort an dieser Stelle finden; hat man ihn selbst nicht mehr, entsteht er neu */
+  private at(kind: LandmarkKind, pos: THREE.Vector3): LandmarkInstance {
+    const near = this.items.find((l) => l.kind === kind && Math.hypot(l.pos.x - pos.x, l.pos.z - pos.z) < 3);
+    return near ?? this.add(kind, pos);
+  }
+
+  /** Ein Mitspieler hat eine Prüfung begonnen */
+  joinTrial(kind: LandmarkKind, pos: THREE.Vector3): void {
+    if (kind !== 'obelisk' && kind !== 'glocke') return;
+    const lm = this.at(kind, pos);
+    if (lm.used) return;
+    const before = this.near;
+    this.near = lm;
+    this.echo = true;
+    this.interact();
+    this.echo = false;
+    this.near = before;
+  }
+
+  /** Gastgeber: ein Mitspieler bricht diesen Fluchstein; Gast: der Gastgeber hat es getan */
+  joinCurse(pos: THREE.Vector3, ids: number[] | null): void {
+    if (this.activeCurse) return;
+    const lm = this.at('fluchstein', pos);
+    if (ids) {
+      lm.used = true;
+      this.markUsedVisual(lm);
+      this.beginCurse(lm, new Set(ids));
+      return;
+    }
+    if (lm.used) return;
+    const before = this.near;
+    this.near = lm;
+    this.interact();
+    this.near = before;
   }
 
   private markUsedVisual(lm: LandmarkInstance): void {
@@ -1016,19 +1089,20 @@ export class LandmarkManager {
     if (playing && this.activeObelisk) {
       const ob = this.activeObelisk;
       const d = Math.hypot(ob.lm.pos.x - p.x, ob.lm.pos.z - p.z);
-      const inside = d <= 7.8;
+      // im Koop genügt es, wenn einer von allen im Kreis steht
+      const inside = d <= 7.8 || (game.shared && game.heroes.some((h) => Math.hypot(ob.lm.pos.x - h.pos.x, ob.lm.pos.z - h.pos.z) <= 7.8));
       if (ob.lm.captureDisc) ob.lm.captureDisc.rotation.y += dt * (inside ? 1.8 : 0.4);
       if (inside) {
         ob.progress = Math.min(ob.duration, ob.progress + dt);
         ob.spawnT -= dt;
-        if (ob.spawnT <= 0) {
+        if (ob.spawnT <= 0 && !game.puppets) {
           ob.spawnT = 3.2;
           // 2 schnelle Verfolger herbeirufen
           for (let i = 0; i < 2; i++) {
             const a = Math.random() * TAU;
             const sp = new THREE.Vector3(ob.lm.pos.x + Math.cos(a) * 14, 0, ob.lm.pos.z + Math.sin(a) * 14);
             sp.y = game.world.heightAt(sp.x, sp.z);
-            game.spawnEnemyAt(i === 0 ? 'runner' : 'grunt', sp, {}, true);
+            this.call(i, sp);
           }
         }
       } else {
@@ -1042,13 +1116,12 @@ export class LandmarkManager {
         game.pickups.spawnXpBurst(ob.lm.pos, 90 + game.wave * 15, 8);
         game.audio.levelUp();
         for (const e of game.enemies.list) {
-          if (e.gone) continue;
+          if (e.gone || game.puppets) continue;
           const dx = e.pos.x - ob.lm.pos.x;
           const dz = e.pos.z - ob.lm.pos.z;
           const dist = Math.hypot(dx, dz) || 1;
           if (dist < 10) {
-            e.kb.x += (dx / dist) * 18;
-            e.kb.z += (dz / dist) * 18;
+            e.shove((dx / dist) * 18, (dz / dist) * 18);
             e.applyStun(1.5);
           }
         }
@@ -1084,19 +1157,19 @@ export class LandmarkManager {
 
   /** Schwurglocke: Raserei, Nachschub, Zeit herunterzählen. */
   private updateBell(dt: number): void {
-    if (this.bellT <= 0) return;
     const game = this.game;
-    this.bellT -= dt;
-    for (const e of game.enemies.list) if (!e.dead && e.type !== 'boss') e.buffT = Math.max(e.buffT, 0.4);
-    this.bellSpawnT -= dt;
-    if (this.bellSpawnT <= 0 && this.bellT > 3) {
-      this.bellSpawnT = 4.5;
-      const p = game.player.pos;
-      for (let i = 0; i < 3; i++) {
-        const at = game.world.findSpawnPoint(p.x, p.z, 16, 24);
-        game.spawnEnemyAt(i === 0 ? 'runner' : 'grunt', at, {}, true);
+    if (this.rageT > 0 && !game.puppets) {
+      this.rageT -= dt;
+      for (const e of game.enemies.list) if (!e.dead && e.type !== 'boss') e.buffT = Math.max(e.buffT, 0.4);
+      this.bellSpawnT -= dt;
+      if (this.bellSpawnT <= 0 && this.rageT > 3) {
+        this.bellSpawnT = 4.5;
+        const p = game.coop ? game.coop.anyone.pos : game.player.pos;
+        for (let i = 0; i < 3; i++) this.call(i, game.world.findSpawnPoint(p.x, p.z, 16, 24));
       }
     }
+    if (this.bellT <= 0) return;
+    this.bellT -= dt;
     if (this.bellT > 0) return;
     this.bellT = 0;
     const mult = getDifficulty().loot;
@@ -1107,6 +1180,14 @@ export class LandmarkManager {
     game.ui.banner('SCHWUR GEHALTEN', 'Die Glocke belohnt dich');
     game.chronicle.onLandmarkUsed('glocke', game);
     this.queueChoice(0.9, 'common', 'Schwur gehalten', 'Das Glück ist auf deiner Seite', 0.55);
+  }
+
+  /** Verfolger herbeirufen */
+  private call(i: number, at: THREE.Vector3): void {
+    const { game } = this;
+    const type = i === 0 ? 'runner' : 'grunt';
+    if (game.coop) game.coop.loud(() => game.spawnEnemyAt(type, at, {}, true));
+    else game.spawnEnemyAt(type, at, {}, true);
   }
 
   private updateEventHud(playing: boolean): void {

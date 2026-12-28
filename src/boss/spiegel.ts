@@ -4,7 +4,6 @@ import type { AICtx, Behaviour, Steer } from '../enemyAI';
 import type { Game } from '../game';
 import { clamp, damp, TAU } from '../math';
 import { bossBehaviour, choose, ease, summon, turnTo, wait, yawTo, type Brain, type Script } from './common';
-import { falling } from './props';
 import * as sfx from './sfx';
 
 /**
@@ -193,7 +192,7 @@ function* rain(b: Brain): Script {
     const x = p.x + Math.sin(a) * r;
     const z = p.z + Math.cos(a) * r;
     const y = game.world.heightAt(x, z);
-    hz.add(falling(game.scene, e, 'crystal', x, y + 0.9, z, 1.0, { height: 15, stay: 0.3 }));
+    hz.fall({ owner: e, kind: 'crystal', x, y: y + 0.9, z, dur: 1.0, height: 15, stay: 0.3 });
     hz.circle({
       owner: e,
       x,

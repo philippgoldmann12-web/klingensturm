@@ -64,20 +64,21 @@ export class Discovery {
     this.chronicle.onRunStart();
   }
 
-  onWaveStart(wave: number): void {
+  onWaveStart(wave: number, given?: [string, THREE.Vector3][]): [string, THREE.Vector3][] {
     this.relics.onWaveStart(this.game, wave);
-    this.landmarks.spawnWave(wave);
+    const places = this.landmarks.spawnWave(wave, given);
     this.chronicle.onWave(wave, this.game);
+    return places;
   }
 
   onWaveClear(wave: number): void {
     this.chronicle.onWaveClear(wave, this.game);
   }
 
-  onKill(e: Enemy): void {
-    this.relics.onKill(this.game, e);
+  onKill(e: Enemy, mine = true): void {
+    if (mine) this.relics.onKill(this.game, e);
     this.landmarks.onEnemyKilled(e);
-    this.chronicle.onKill(e, this.game);
+    if (mine) this.chronicle.onKill(e, this.game);
     if (e.type === 'boss') this.landmarks.onBossKilled(e.pos);
   }
 

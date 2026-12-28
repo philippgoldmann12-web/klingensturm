@@ -282,8 +282,8 @@ export class Elites {
 
   constructor(private game: Game) {}
 
-  /** Macht aus einem frisch erschienenen Gegner einen Elite */
-  promote(e: Enemy, ids: AffixId[]): void {
+  /** Macht aus einem frisch erschienenen Gegner einen Elite (`echo` = beim Koop-Gast, Auftritt kommt schon vom Gastgeber) */
+  promote(e: Enemy, ids: AffixId[], echo = false): void {
     const { game } = this;
     const defs = ids.map(affix);
     const main = defs[0];
@@ -364,9 +364,11 @@ export class Elites {
     if (shield) e.extras.push(shield);
     this.live.set(e, vis);
 
-    sfx.eliteHorn(game.audio);
-    game.effects.beam(e.pos, main.color, 0.8, 9, 0.9);
-    game.effects.ring(e.pos, main.color, 0.4, 4, 0.7, 1);
+    if (!echo) {
+      sfx.eliteHorn(game.audio);
+      game.effects.beam(e.pos, main.color, 0.8, 9, 0.9);
+      game.effects.ring(e.pos, main.color, 0.4, 4, 0.7, 1);
+    }
     for (const d of defs) {
       if (this.seen.has(d.id)) continue;
       this.seen.add(d.id);
@@ -399,9 +401,10 @@ export class Elites {
   private updateElite(e: Enemy, s: EliteState, vis: Visuals, dt: number, rescan: boolean): void {
     const { game } = this;
     const hz = game.bosses.hazards;
-    const p = game.player.pos;
+    const hero = game.coop ? game.coop.targetOf(e) : game.player;
+    const p = hero.pos;
     const dist = Math.hypot(p.x - e.pos.x, p.z - e.pos.z);
-    const active = e.spawnT > 0.5 && e.stunT <= 0 && !game.player.dead;
+    const active = e.spawnT > 0.5 && e.stunT <= 0 && !hero.dead && !game.puppets;
     s.t += dt;
     const visible = e.spawnT > 0.25;
     const main = affix(s.affixes[0]);
@@ -420,7 +423,7 @@ export class Elites {
     vis.bar.scale.set(Math.max(0.001, 1.92 * frac), 0.11, 1);
     // links bündig schrumpfen (Sprites drehen sich zur Kamera)
     vis.bar.center.set(frac > 0.001 ? 0.5 / frac : 0.5, 0.5);
-    const near = dist < 34 && visible;
+    const near = visible && (dist < 34 || Math.hypot(game.player.pos.x - e.pos.x, game.player.pos.z - e.pos.z) < 34);
     vis.plate.visible = vis.barBg.visible = vis.bar.visible = near;
     vis.ring.visible = visible;
 
@@ -468,10 +471,10 @@ export class Elites {
           s.stormCd -= dt;
           if (s.stormCd <= 0) {
             s.stormCd = 4.2 + Math.random() * 1.5;
-            const x = p.x + game.player.vel.x * 0.25;
-            const z = p.z + game.player.vel.z * 0.25;
+            const x = p.x + hero.vel.x * 0.25;
+            const z = p.z + hero.vel.z * 0.25;
             const y = game.world.heightAt(x, z);
-            game.effects.glint(e.pos.x, e.pos.y + e.height, e.pos.z, 0xd0a0ff, 3, 0.5);
+            game.bosses.loud(() => game.effects.glint(e.pos.x, e.pos.y + e.height, e.pos.z, 0xd0a0ff, 3, 0.5), e.pos);
             hz.circle({
               owner: null,
               x,
@@ -494,7 +497,7 @@ export class Elites {
           if (!active) break;
           if (s.blinkT > 0) {
             s.blinkT -= dt;
-            if (s.blinkT <= 0) this.arrive(e, s);
+            if (s.blinkT <= 0) game.bosses.loud(() => this.arrive(e, s, p), s.blinkTo);
             break;
           }
           s.blinkCd -= dt;
@@ -502,15 +505,17 @@ export class Elites {
             s.blinkCd = 5 + Math.random() * 1.5;
             s.blinkT = 0.75;
             // hinter den Spieler (aus Sicht seiner Blickrichtung)
-            const yaw = game.player.yaw + Math.PI + (Math.random() - 0.5) * 0.8;
+            const yaw = hero.yaw + Math.PI + (Math.random() - 0.5) * 0.8;
             const back = e.type === 'shooter' ? 9 : 1.7;
             s.blinkTo.set(p.x + Math.sin(yaw) * back, 0, p.z + Math.cos(yaw) * back);
             game.world.resolve(s.blinkTo, e.radius);
             s.blinkTo.y = game.world.heightAt(s.blinkTo.x, s.blinkTo.z);
             const to = s.blinkTo;
             hz.circle({ owner: e, x: to.x, z: to.z, r: 2.3, delay: 0.75, color: 0xff4ac0, damage: e.type === 'shooter' ? 0 : e.damage });
-            sfx.blink(game.audio);
-            game.effects.burst(_v.set(e.pos.x, e.pos.y + e.height * 0.5, e.pos.z), 0xff6ad0, 18, 5, { up: 0.6, life: 0.45, size: 0.16 });
+            game.bosses.loud(() => {
+              sfx.blink(game.audio);
+              game.effects.burst(_v.set(e.pos.x, e.pos.y + e.height * 0.5, e.pos.z), 0xff6ad0, 18, 5, { up: 0.6, life: 0.45, size: 0.16 });
+            }, e.pos);
           }
           break;
         }
@@ -550,7 +555,7 @@ export class Elites {
   }
 
   /** Schattenspringer taucht auf und holt sofort aus */
-  private arrive(e: Enemy, s: EliteState): void {
+  private arrive(e: Enemy, s: EliteState, p: THREE.Vector3): void {
     const { game } = this;
     game.effects.burst(_v.set(s.blinkTo.x, s.blinkTo.y + e.height * 0.5, s.blinkTo.z), 0xff6ad0, 22, 6, { up: 0.8, life: 0.5, size: 0.16 });
     e.pos.x = s.blinkTo.x;
@@ -560,7 +565,7 @@ export class Elites {
     e.strikeT = 0.24;
     e.attackCdT = 0.55;
     e.action = 'none';
-    game.effects.slash(e.pos, Math.atan2(game.player.pos.x - e.pos.x, game.player.pos.z - e.pos.z), 2.8, 0xff4ac0, 0, 0.3, 0.9);
+    game.effects.slash(e.pos, Math.atan2(p.x - e.pos.x, p.z - e.pos.z), 2.8, 0xff4ac0, 0, 0.3, 0.9);
     sfx.blink(game.audio);
   }
 
@@ -601,6 +606,13 @@ export class Elites {
 
   /** Ein Gegner fällt: Blutgierige fressen, Glutbringer zünden */
   onKill(e: Enemy): void {
+    const { game } = this;
+    // das macht der Gastgeber für alle
+    if (game.puppets) return;
+    game.bosses.loud(() => this.lastBreath(e), e.pos);
+  }
+
+  private lastBreath(e: Enemy): void {
     const { game } = this;
     for (const o of this.live.keys()) {
       if (o === e || o.dead || !this.has(o, 'blut')) continue;

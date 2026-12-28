@@ -390,8 +390,16 @@ export class SuperSystem {
     return this.run?.def.id === 'sunlance' && this.run.t > 0.25 && this.run.t < this.run.dur - 0.2;
   }
 
-  /** Ohne Superattacke von vorn (Tutorial); nur wenn gerade keine läuft. */
+  /** Ohne Superattacke von vorn; eine laufende bricht spurlos ab. */
   reset(): void {
+    this.run = null;
+    this.tint = this.zoom = 0;
+    this.lanceOuter.visible = this.lanceInner.visible = this.voidGroup.visible = false;
+    for (const m of this.meteors) m.active = m.mesh.visible = false;
+    for (const c of this.crystals) c.active = false;
+    this.crystalMesh.count = 0;
+    for (const l of this.lines) l.active = l.mesh.visible = false;
+    this.rites.clear();
     this.owned = null;
     this.rank = 0;
     this.charge = 0;
@@ -408,9 +416,10 @@ export class SuperSystem {
     this.announced = false;
   }
 
-  onKill(game: Game, e: Enemy): void {
+  /** `share` < 1: ein Mitspieler hat ihn erlegt */
+  onKill(game: Game, e: Enemy, share = 1): void {
     if (this.run) return;
-    const pts = e.type === 'boss' ? 10 : e.type === 'brute' ? 2 : 1;
+    const pts = (e.type === 'boss' ? 10 : e.type === 'brute' ? 2 : 1) * share;
     // Laden geht auch schon vor der ersten Wahl – dann ist sie sofort einsatzbereit
     this.charge = Math.min(this.needed, this.charge + pts);
     if (this.ready && !this.announced) {

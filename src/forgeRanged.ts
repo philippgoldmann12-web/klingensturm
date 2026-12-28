@@ -1025,7 +1025,7 @@ export class ForgeRanged {
         body.x = lerp(y.from.x, y.to.x, ease);
         body.z = lerp(y.from.z, y.to.z, ease);
         body.y = heightAt(body.x, body.z);
-        y.e?.kb.set(0, 0, 0);
+        y.e?.halt();
       }
       // Seil: schießt hinaus und spannt sich, leicht schlackernd
       const reach = Math.min(1, y.t / 0.07);
@@ -1103,8 +1103,7 @@ export class ForgeRanged {
         if (d > 7) continue;
         const pull = (13 / Math.sqrt(e.mass)) * (e.type === 'boss' ? 0.2 : 1) * (0.5 + k);
         const move = Math.min(Math.max(0, d - 0.35), pull * dt);
-        e.pos.x += (dx / d) * move;
-        e.pos.z += (dz / d) * move;
+        e.drag((dx / d) * move, (dz / d) * move);
         if (e.type !== 'boss') e.applyStun(0.12);
       }
       h.fx -= dt;

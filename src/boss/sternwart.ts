@@ -3,7 +3,6 @@ import type { Enemy } from '../enemies';
 import type { AICtx, Behaviour, Steer } from '../enemyAI';
 import { clamp, damp, TAU } from '../math';
 import { bossBehaviour, choose, turnTo, wait, yawTo, type Brain, type Script } from './common';
-import { falling } from './props';
 import * as sfx from './sfx';
 
 /**
@@ -76,6 +75,26 @@ export const starAnchor: Behaviour = {
     e.corpseLife = 0.02;
   },
 };
+
+/** Schutzkuppel, solange die Sternanker stehen */
+function drawDome(e: Enemy): void {
+  let dome = e.mem.domeMesh as THREE.Mesh | undefined;
+  if (!e.mem.dome) {
+    if (dome) dome.visible = false;
+    return;
+  }
+  if (!dome) {
+    dome = e.mem.domeMesh = makeShield(3.4);
+    dome.userData.shared = true;
+    e.group.parent?.add(dome);
+    e.extras.push(dome);
+  }
+  dome.visible = true;
+  dome.position.set(e.pos.x, e.pos.y + 3, e.pos.z);
+  const u = (dome.material as THREE.ShaderMaterial).uniforms;
+  u.uTime.value = e.time;
+  u.uAlpha.value = 0.85 + Math.sin(e.time * 5) * 0.15;
+}
 
 function anchors(b: Brain): Enemy[] {
   return (b.e.mem.anchors ??= []) as Enemy[];
@@ -192,7 +211,7 @@ function star(b: Brain, x: number, z: number, delay: number): void {
   const { e, game } = b;
   const hz = game.bosses.hazards;
   const y = game.world.heightAt(x, z);
-  hz.add(falling(game.scene, e, 'star', x, y + 0.5, z, delay, { height: 20, spin: 7 }));
+  hz.fall({ owner: e, kind: 'star', x, y: y + 0.5, z, dur: delay, height: 20, spin: 7 });
   hz.circle({
     owner: e,
     x,
@@ -285,13 +304,7 @@ function* rest(b: Brain, t: number): Script {
 function* shielded(b: Brain): Script {
   const { e, game } = b;
   const list = anchors(b);
-  const shield = makeShield(3.4);
-  game.scene.add(shield);
-  const mat = shield.material as THREE.ShaderMaterial;
-  const removeShield = () => {
-    game.scene.remove(shield);
-    mat.dispose();
-  };
+  e.mem.dome = true;
   try {
     const n = b.phase === 2 ? 3 : 4;
     const off = Math.random() * TAU;
@@ -315,9 +328,6 @@ function* shielded(b: Brain): Script {
     let kind = 0;
     while (list.some((a) => !a.dead)) {
       attack -= b.dt;
-      shield.position.set(e.pos.x, e.pos.y + 3, e.pos.z);
-      mat.uniforms.uTime.value = e.time;
-      mat.uniforms.uAlpha.value = 0.85 + Math.sin(e.time * 5) * 0.15;
       turnTo(b, yawTo(e, b.px, b.pz), 1.5);
       b.pose = 'gaze';
       b.k = 1;
@@ -335,7 +345,7 @@ function* shielded(b: Brain): Script {
       yield;
     }
   } finally {
-    removeShield();
+    e.mem.dome = false;
     dismiss(b);
   }
   // Absturz: das Auge liegt offen
@@ -430,6 +440,7 @@ const sternwart = bossBehaviour({
 
   animate(b, dt) {
     const { e } = b;
+    drawDome(e);
     const v = e.parts.visual;
     const p = e.parts;
     const t = e.time;

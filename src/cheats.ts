@@ -87,6 +87,11 @@ const AFFIX_ALIAS: Record<string, AffixId> = {
 };
 const ELITE_ALIAS: Record<string, EnemyType> = { ghul: 'grunt', imp: 'runner', oger: 'brute', kultist: 'shooter' };
 
+/** Was die Horde angeht, rechnet im Koop der Gastgeber */
+const HOST_ONLY = new Set(['ereignis', 'welle', 'spawn', 'boss', 'elite']);
+/** … und das hier legt er vor der Runde im Raum fest */
+const ROOM_ONLY = new Set(['welt', 'schwierigkeit']);
+
 interface Cmd {
   names: string[];
   usage: string;
@@ -283,6 +288,11 @@ export class CheatConsole {
     const cmd = this.cmds.find((c) => c.names.includes(name.toLowerCase()));
     if (!cmd) {
       this.print(`Unbekannter Befehl „${name}“. Tippe hilfe.`, 'err');
+      return;
+    }
+    const { coop } = this.game;
+    if (coop && (ROOM_ONLY.has(cmd.names[0]) || (!coop.isHost && HOST_ONLY.has(cmd.names[0])))) {
+      this.print(ROOM_ONLY.has(cmd.names[0]) ? 'Im Koop wählt das der Gastgeber vor der Runde.' : 'Im Koop kann das nur der Gastgeber.', 'err');
       return;
     }
     try {

@@ -744,6 +744,8 @@ class GlutRules extends Rules {
     const game = this.game;
     const player = game.player;
     const sdf = this.realm.land.liquid;
+    // wo mehrere Helden verstreut kämpfen, brodelt es öfter
+    const crowd = game.coop ? 1 + (game.heroes.length - 1) * 0.6 : 1;
 
     // ---- Ausbruch
     const want = this.eventLeft > 0 ? 1 : 0;
@@ -751,8 +753,8 @@ class GlutRules extends Rules {
     if (this.eventLeft > 0) {
       this.eventLeft -= dt;
       this.bombT -= dt;
-      if (this.bombT <= 0 && this.eventLeft > 1.2) {
-        this.bombT = 0.34;
+      if (this.bombT <= 0 && this.eventLeft > 1.2 && !game.puppets) {
+        this.bombT = 0.34 / crowd;
         this.dropBomb();
         if (Math.random() < 0.2) game.shake(0.18);
       }
@@ -761,8 +763,8 @@ class GlutRules extends Rules {
 
     // ---- Schlote
     this.ventT -= dt;
-    if (this.ventT <= 0) {
-      this.ventT = (this.eventLeft > 0 ? 0.55 : 1.5) * (0.6 + Math.random() * 0.8);
+    if (this.ventT <= 0 && !game.puppets) {
+      this.ventT = (1 / crowd) * (this.eventLeft > 0 ? 0.55 : 1.5) * (0.6 + Math.random() * 0.8);
       this.lightVent();
     }
     this.updateVents(dt);
@@ -790,6 +792,13 @@ class GlutRules extends Rules {
     } else this.lavaT = Math.min(this.lavaT, 0.12);
 
     // ---- Horde in der Lava
+    this.onHorde(() => this.scorch(dt));
+  }
+
+  /** Gegner in der Lava verbrennen, die übrigen gehen ihr aus dem Weg */
+  private scorch(dt: number): void {
+    const game = this.game;
+    const sdf = this.realm.land.liquid;
     this.enemyT -= dt;
     const check = this.enemyT <= 0;
     if (check) this.enemyT = 0.25;
@@ -812,8 +821,14 @@ class GlutRules extends Rules {
     }
   }
 
+  override remote(what: string, a: number, b: number): void {
+    if (!this.game.puppets) return;
+    if (what === 'vent' && this.realm.vents[a]) this.ignite(this.realm.vents[a]);
+    else if (what === 'bomb') this.launch(a, b);
+  }
+
   private lightVent(): void {
-    const p = this.game.player.pos;
+    const p = this.focus.pos;
     const free = this.realm.vents.filter((v) => v.fuse < 0 && v.cool <= 0 && (v.x - p.x) ** 2 + (v.z - p.z) ** 2 < 30 * 30);
     if (!free.length) return;
     // am liebsten dort, wo sich Gegner drängen
@@ -828,9 +843,18 @@ class GlutRules extends Rules {
         }
       }
     }
-    best.fuse = 1.35;
-    this.game.effects.telegraph(this.ground(best.x, best.z), 3.5, 1.35, 0xff6a14);
-    this.sound.sizzle();
+    this.signal('vent', this.realm.vents.indexOf(best));
+    this.ignite(best);
+  }
+
+  private ignite(v: Vent): void {
+    v.fuse = 1.35;
+    v.cool = 0;
+    const at = this.ground(v.x, v.z);
+    this.scenery(() => {
+      this.game.effects.telegraph(at, 3.5, 1.35, 0xff6a14);
+      this.sound.sizzle();
+    }, at.clone());
   }
 
   private updateVents(dt: number): void {
@@ -866,7 +890,7 @@ class GlutRules extends Rules {
     game.effects.explosion(at, 3.4, 0xff6a14, 'fire');
     game.effects.beam(at, 0xff7a20, 1.5, 11, 0.8);
     game.effects.embers(at, 0xffa040, 34, 1.4, 9);
-    this.blast(v.x, v.z, 3.6, 0.42, 0xff7a20, 5, 12);
+    this.onHorde(() => this.blast(v.x, v.z, 3.6, 0.42, 0xff7a20, 5, 12), at);
     const p = game.player.pos;
     const d = Math.hypot(p.x - v.x, p.z - v.z);
     this.sound.geyser(clamp(1.2 - d / 30, 0.15, 1));
@@ -875,9 +899,7 @@ class GlutRules extends Rules {
   }
 
   private dropBomb(): void {
-    const b = this.bombs.find((x) => x.t < 0);
-    if (!b) return;
-    const p = this.game.player;
+    const p = this.focus;
     let x: number;
     let z: number;
     const enemies = this.game.enemies.list;
@@ -895,14 +917,23 @@ class GlutRules extends Rules {
       x = p.pos.x + Math.cos(a) * r;
       z = p.pos.z + Math.sin(a) * r;
     }
+    this.signal('bomb', x, z);
+    this.launch(x, z);
+  }
+
+  private launch(x: number, z: number): void {
+    const b = this.bombs.find((q) => q.t < 0);
+    if (!b) return;
     b.to.set(x, this.game.world.heightAt(x, z), z);
     b.from.set(x + Math.cos(VOLCANO_A) * 16, b.to.y + 30, z + Math.sin(VOLCANO_A) * 16);
     b.t = 0;
     b.dur = BOMB_FLIGHT;
     b.mesh.visible = true;
     b.mesh.position.copy(b.from);
-    this.game.effects.telegraph(b.to, 3, BOMB_FLIGHT, 0xff3a10);
-    this.sound.whistle();
+    this.scenery(() => {
+      this.game.effects.telegraph(b.to, 3, BOMB_FLIGHT, 0xff3a10);
+      this.sound.whistle();
+    }, b.to);
   }
 
   private updateBombs(dt: number): void {
@@ -920,9 +951,9 @@ class GlutRules extends Rules {
       b.t = -1;
       b.mesh.visible = false;
       game.effects.explosion(b.to, 3, 0xff6a14, 'fire');
-      this.blast(b.to.x, b.to.z, 3.4, 0.5, 0xff7a20, 9, 8);
+      this.onHorde(() => this.blast(b.to.x, b.to.z, 3.4, 0.5, 0xff7a20, 9, 8), b.to);
       if (this.playerIn(b.to.x, b.to.z, 2.9) && game.player.lift < 1) this.strikePlayer(0.15);
-      game.audio.explosion(0.6);
+      this.scenery(() => game.audio.explosion(0.6), b.to);
       const p = this.patches.find((q) => q.life <= 0);
       // nur auf trockenem Boden bleibt eine Pfütze
       if (p && this.realm.land.liquid.sdf(b.to.x, b.to.z) > 0.5) {

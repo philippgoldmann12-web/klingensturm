@@ -111,8 +111,16 @@ function load(): Difficulty {
 
 let current: Difficulty = load();
 
+/** Stufe des Koop-Gastgebers, solange die gemeinsame Runde läuft */
+let forced: Difficulty | null = null;
+
 export function getDifficulty(): Difficulty {
-  return current;
+  return forced ?? current;
+}
+
+/** Vorübergehend eine andere Stufe spielen, ohne die eigene Wahl anzutasten */
+export function overrideDifficulty(id: DifficultyId | null): void {
+  forced = id ? (DIFFICULTIES.find((d) => d.id === id) ?? null) : null;
 }
 
 export function difficultyById(id: string): Difficulty | undefined {
